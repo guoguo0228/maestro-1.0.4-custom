@@ -1,0 +1,336 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.attachGuestWebviewSecurity = attachGuestWebviewSecurity;
+const path_1 = __importDefault(require("path"));
+const electron_1 = require("electron");
+const logger_1 = require("../utils/logger");
+const browserTabPartition_1 = require("../../shared/browserTabPartition");
+const panel_host_1 = require("../../shared/plugins/panel-host");
+const plugin_panel_host_1 = require("../plugins/plugin-panel-host");
+// `file:` is allowed so users can open local HTML they just generated
+// (Plotly dashboards, etc.) inside Maestro instead of bouncing to the system
+// browser. The webview is still hardened (sandbox, no node, webSecurity true)
+// and only renders content the user explicitly opens.
+const ALLOWED_BROWSER_TAB_EMBED_PROTOCOLS = new Set(['http:', 'https:', 'file:']);
+const ALLOWED_BROWSER_TAB_ABOUT_URLS = new Set(['about:blank']);
+// A modifier pressed on its own is never an app shortcut. Browser-tab key
+// forwarding must skip it, see the before-input-event handler below.
+const BARE_MODIFIER_KEYS = new Set(['Meta', 'Control', 'Alt', 'Shift']);
+function isAllowedBrowserTabUrl(rawUrl) {
+    if (ALLOWED_BROWSER_TAB_ABOUT_URLS.has(rawUrl))
+        return true;
+    try {
+        return ALLOWED_BROWSER_TAB_EMBED_PROTOCOLS.has(new URL(rawUrl).protocol);
+    }
+    catch {
+        return false;
+    }
+}
+function hardenBrowserTabWebPreferences(webPreferences) {
+    delete webPreferences.preload;
+    delete webPreferences.preloadURL;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+    webPreferences.allowRunningInsecureContent = false;
+}
+function attachBrowserTabGuestSecurity(guestContents) {
+    const denyBrowserTabNavigation = (eventName, event, url) => {
+        if (isAllowedBrowserTabUrl(url))
+            return;
+        event.preventDefault();
+        logger_1.logger.warn(`Blocked browser-tab ${eventName}: ${url}`, 'Window', {
+            url,
+            type: guestContents.getType?.() ?? 'unknown',
+        });
+    };
+    guestContents.setWindowOpenHandler(({ url }) => {
+        logger_1.logger.warn(`Blocked browser-tab popup: ${url}`, 'Window', {
+            url,
+            type: guestContents.getType?.() ?? 'unknown',
+        });
+        return { action: 'deny' };
+    });
+    guestContents.on('will-navigate', (event, url) => {
+        denyBrowserTabNavigation('will-navigate', event, url);
+    });
+    guestContents.on('will-redirect', (event, url) => {
+        denyBrowserTabNavigation('will-redirect', event, url);
+    });
+}
+// Protocols we're willing to hand to the system browser from a browser-tab
+// link's "Open Link in Browser" action. Anything else (file:, javascript:,
+// custom schemes) is dropped so a malicious page can't smuggle a dangerous URL
+// into shell.openExternal via the context menu.
+const EXTERNAL_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+function isExternallyOpenableLink(rawUrl) {
+    try {
+        return EXTERNAL_LINK_PROTOCOLS.has(new URL(rawUrl).protocol);
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * Builds the right-click context-menu template for embedded browser-tab
+ * (`<webview>`) content. Electron does not render any default context menu for
+ * guest webContents, so without this the right-click does nothing inside a
+ * browser tab (issue #1065).
+ *
+ * All actions operate on the *guest* webContents, not the host app window:
+ * edit roles can't be used here because a menu popped over the main window
+ * would target the wrong webContents, so each item calls the guest's edit /
+ * navigation methods directly. The privileged `guest.paste()` mirrors the
+ * Cmd/Ctrl+V handler above, which bypasses the web-facing clipboard-read
+ * permission the permission handler denies to webviews (issue #1063).
+ */
+function buildBrowserTabContextMenuTemplate(guest, params) {
+    const flags = params.editFlags;
+    // Editable fields get the full text-editing menu (plus spellcheck
+    // suggestions when Chromium flags a misspelled word). This is the path that
+    // matters most for login/form workflows inside browser tabs.
+    if (params.isEditable) {
+        const template = [];
+        const suggestions = params.dictionarySuggestions ?? [];
+        if (params.misspelledWord) {
+            if (suggestions.length === 0) {
+                template.push({ label: 'No suggestions', enabled: false });
+            }
+            else {
+                for (const suggestion of suggestions) {
+                    template.push({
+                        label: suggestion,
+                        click: () => guest.replaceMisspelling(suggestion),
+                    });
+                }
+            }
+            template.push({
+                label: 'Add to Dictionary',
+                click: () => guest.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+            }, { type: 'separator' });
+        }
+        template.push({ label: 'Cut', enabled: flags.canCut, click: () => guest.cut() }, { label: 'Copy', enabled: flags.canCopy, click: () => guest.copy() }, { label: 'Paste', enabled: flags.canPaste, click: () => guest.paste() }, { type: 'separator' }, { label: 'Select All', enabled: flags.canSelectAll, click: () => guest.selectAll() });
+        return template;
+    }
+    // Non-editable content: assemble independent sections (link, image,
+    // selection, navigation) and join them with separators so we never emit a
+    // leading, trailing, or doubled divider.
+    const sections = [];
+    if (params.linkURL) {
+        const linkURL = params.linkURL;
+        const linkSection = [
+            { label: 'Copy Link', click: () => electron_1.clipboard.writeText(linkURL) },
+        ];
+        if (isExternallyOpenableLink(linkURL)) {
+            linkSection.push({
+                label: 'Open Link in Browser',
+                click: () => {
+                    void electron_1.shell.openExternal(linkURL).catch((err) => {
+                        logger_1.logger.warn(`Failed to open link in browser: ${linkURL}`, 'Window', {
+                            error: err instanceof Error ? err.message : String(err),
+                        });
+                    });
+                },
+            });
+        }
+        sections.push(linkSection);
+    }
+    if (params.mediaType === 'image' && params.srcURL) {
+        const srcURL = params.srcURL;
+        sections.push([
+            { label: 'Copy Image', click: () => guest.copyImageAt(params.x, params.y) },
+            { label: 'Copy Image Address', click: () => electron_1.clipboard.writeText(srcURL) },
+        ]);
+    }
+    if (params.selectionText.trim().length > 0) {
+        sections.push([{ label: 'Copy', enabled: flags.canCopy, click: () => guest.copy() }]);
+    }
+    // Navigation actions are always offered so right-clicking blank page
+    // background still produces a useful menu. canGoBack/goBack live on
+    // navigationHistory (the WebContents-level methods are deprecated).
+    const nav = guest.navigationHistory;
+    sections.push([
+        { label: 'Back', enabled: nav.canGoBack(), click: () => nav.goBack() },
+        { label: 'Forward', enabled: nav.canGoForward(), click: () => nav.goForward() },
+        { label: 'Reload', click: () => guest.reload() },
+    ]);
+    const template = [];
+    sections.forEach((section, index) => {
+        if (index > 0)
+            template.push({ type: 'separator' });
+        template.push(...section);
+    });
+    return template;
+}
+/**
+ * Wires a context-menu handler onto an attached browser-tab guest so
+ * right-clicking inside the embedded page shows a native menu whose actions
+ * target the guest webContents.
+ */
+function attachBrowserTabContextMenu(guest, browserWindow) {
+    guest.on('context-menu', (_event, params) => {
+        const template = buildBrowserTabContextMenuTemplate(guest, params);
+        // Defensive: the builder always emits a navigation section today, but guard
+        // against a future code path returning [] so we never popup() an empty menu.
+        if (template.length === 0)
+            return;
+        electron_1.Menu.buildFromTemplate(template).popup({ window: browserWindow });
+    });
+}
+/**
+ * Restrict renderer-created webviews to the two sanctioned surfaces:
+ * browser tabs (persist:maestro-browser-session-*) and plugin panels
+ * (plugin:<id>, hardened by the plugin panel host). Anything else is
+ * blocked before the guest exists.
+ */
+function attachGuestWebviewSecurity(browserWindow, preloadPath) {
+    // The plugin-panel preload lives next to the main preload bundle
+    // (dist/main/plugin-panel-preload.js, built by scripts/build-preload.mjs).
+    const pluginPanelPreloadPath = path_1.default.join(path_1.default.dirname(preloadPath), 'plugin-panel-preload.js');
+    browserWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+        const src = typeof params.src === 'string' ? params.src : '';
+        const partition = typeof webPreferences.partition === 'string' ? webPreferences.partition : '';
+        if ((0, panel_host_1.isPluginPanelPartition)(partition)) {
+            // Per-plugin isolated surface: partition and document must belong
+            // to the SAME plugin, web prefs are forced (no Node, isolation,
+            // sandbox, broker-only preload), and the per-plugin session gets
+            // its protocol handler + egress/permission denial installed.
+            if (!(0, panel_host_1.isAllowedPluginPanelAttachment)(partition, src)) {
+                event.preventDefault();
+                logger_1.logger.warn(`Blocked unsafe plugin panel attachment: ${src || '<empty src>'}`, 'Window', {
+                    src,
+                    partition,
+                });
+                return;
+            }
+            (0, plugin_panel_host_1.hardenPluginPanelWebPreferences)(webPreferences, pluginPanelPreloadPath);
+            (0, plugin_panel_host_1.hardenPluginPanelSession)(partition);
+            return;
+        }
+        hardenBrowserTabWebPreferences(webPreferences);
+        if (!isAllowedBrowserTabUrl(src) || !(0, browserTabPartition_1.isAllowedBrowserTabPartition)(partition)) {
+            event.preventDefault();
+            logger_1.logger.warn(`Blocked unsafe webview attachment: ${src || '<empty src>'}`, 'Window', {
+                src,
+                partition,
+            });
+        }
+    });
+    browserWindow.webContents.on('did-attach-webview', (_event, guestContents) => {
+        // Plugin panel guests get the panel lockdown ONLY: no popups, no
+        // navigation - and none of the browser-tab conveniences (shortcut
+        // forwarding, JS injection, privileged paste) may ever run inside
+        // plugin-controlled content.
+        const panelGuest = guestContents;
+        if ((0, plugin_panel_host_1.isPluginPanelSession)(panelGuest.session)) {
+            (0, plugin_panel_host_1.attachPluginPanelGuestSecurity)(panelGuest);
+            return;
+        }
+        attachBrowserTabGuestSecurity(guestContents);
+        // Electron renders no default context menu for guest <webview> content,
+        // so right-click is dead inside browser tabs until we wire one up against
+        // the guest webContents (issue #1065).
+        attachBrowserTabContextMenu(guestContents, browserWindow);
+        // Forward app shortcuts from the webview guest process to the renderer.
+        // When a <webview> has focus, keyboard events are trapped in its guest
+        // Chromium process and never reach the renderer's window keydown handler.
+        //
+        // Strategy: inject a bubble-phase keydown listener into the guest page.
+        // After all page handlers have run, if the page did NOT call preventDefault
+        // on a Meta/Ctrl keystroke, it means the page doesn't use that shortcut -
+        // so we forward it to the app. If the page DID preventDefault, the page's
+        // shortcut takes precedence and we leave it alone.
+        const guest = guestContents;
+        // Intercept app shortcuts BEFORE Chromium's built-in handlers consume them.
+        // Some keys (e.g. Cmd+L for address bar focus) are handled by Chromium
+        // internally and never reach the injected JS listener below.
+        guest.on('before-input-event', (event, input) => {
+            if (!input.meta && !input.control && !input.alt)
+                return;
+            if (input.type !== 'keyDown')
+                return;
+            // Pressing Cmd alone fires a keyDown for "Meta" before the V of Cmd+V.
+            // Forwarding it made the renderer blur the webview, so the V landed
+            // outside the page and paste did nothing in any browser-tab field.
+            if (BARE_MODIFIER_KEYS.has(input.key))
+                return;
+            const k = input.key.toLowerCase();
+            // Cmd/Ctrl+V: drive paste through the trusted guest webContents API.
+            // Chromium's native paste needs the `clipboard-read` permission, which
+            // the permission handler denies to webviews as a security boundary, so
+            // native paste silently fails inside browser-tab form fields (issue
+            // #1063). guest.paste() is a privileged Electron call that bypasses
+            // that web-facing permission, mirroring the right-click Paste menu
+            // item (issue #1065).
+            const isPaste = (input.meta || input.control) && !input.alt && !input.shift && k === 'v';
+            if (isPaste) {
+                event.preventDefault();
+                guest.paste();
+                return;
+            }
+            // Let the remaining standard text-editing shortcuts pass through to
+            // the page. `f` is intentionally NOT in this list: Cmd+F must reach
+            // the renderer so the in-page find bar can open.
+            const isTextEditing = (input.meta || input.control) && !input.alt && !input.shift && 'acxz'.includes(k);
+            const isRedo = (input.meta || input.control) && !input.alt && input.shift && k === 'z';
+            if (isTextEditing || isRedo)
+                return;
+            event.preventDefault();
+            browserWindow.webContents.send('browser-tab:shortcutKey', {
+                key: input.key,
+                code: input.code,
+                meta: input.meta,
+                control: input.control,
+                alt: input.alt,
+                shift: input.shift,
+            });
+        });
+        // Capture-phase listener: intercepts app shortcuts BEFORE the page
+        // can handle them.  We preventDefault+stopPropagation so the page
+        // never sees the event, then forward it to the app via console.log.
+        const shortcutInjection = `(function(){
+			if(window.__maestroShortcutListenerInstalled)return;
+			window.__maestroShortcutListenerInstalled=true;
+			document.addEventListener('keydown',function(e){
+				var hasMod=e.metaKey||e.ctrlKey;
+				var hasAlt=e.altKey;
+				if((!hasMod&&!hasAlt)||/^(Meta|Control|Alt|Shift)$/.test(e.key))return;
+				var k=e.key.toLowerCase();
+				var te=hasMod&&!hasAlt&&!e.shiftKey&&'acxz'.indexOf(k)!==-1;
+				var re=hasMod&&!hasAlt&&e.shiftKey&&k==='z';
+				if(te||re)return;
+				e.preventDefault();
+				e.stopPropagation();
+				console.log('__MAESTRO_KEY__'+JSON.stringify({
+					key:e.key,code:e.code,
+					meta:e.metaKey,control:e.ctrlKey,
+					alt:e.altKey,shift:e.shiftKey
+				}));
+			},true);
+		})();`;
+        const injectShortcutListener = () => {
+            guest.executeJavaScript(shortcutInjection).catch(() => { });
+        };
+        guest.on('dom-ready', injectShortcutListener);
+        guest.on('did-navigate', injectShortcutListener);
+        // console-message args: (event, level, message, line, sourceId)
+        guest.on('console-message', (...args) => {
+            const message = typeof args[2] === 'string' ? args[2] : String(args[2] ?? '');
+            const prefix = '__MAESTRO_KEY__';
+            if (!message.startsWith(prefix))
+                return;
+            try {
+                const input = JSON.parse(message.slice(prefix.length));
+                browserWindow.webContents.send('browser-tab:shortcutKey', input);
+            }
+            catch {
+                // Malformed message, ignore
+            }
+        });
+    });
+}

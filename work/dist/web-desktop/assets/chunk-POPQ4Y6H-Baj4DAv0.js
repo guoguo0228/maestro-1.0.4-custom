@@ -1,0 +1,3 @@
+import{n as a}from"./chunk-Y2CYZVJY-CrVYBJys.js";import{T as w}from"./src-DGQgGQDD.js";import{c as x}from"./chunk-DU6HZSFF-Co7RSm6N.js";var l=a((t,e,i,r)=>{t.attr("class",i);const{width:o,height:h,x:c,y:s}=u(t,e);x(t,h,o,r);const n=m(c,s,o,h,e);t.attr("viewBox",n),w.debug(`viewBox configured: ${n} with padding: ${e}`)},"setupViewPortForSVG"),u=a((t,e)=>{const i=t.node()?.getBBox()||{width:0,height:0,x:0,y:0};return{width:i.width+e*2,height:i.height+e*2,x:i.x,y:i.y}},"calculateDimensionsWithPadding"),m=a((t,e,i,r,o)=>`${t-o} ${e-o} ${i} ${r}`,"createViewBox");export{l as t};
+
+//# sourceMappingURL=chunk-POPQ4Y6H-Baj4DAv0.js.map

@@ -1,0 +1,1 @@
+function e(e){if(e.length===0)return 200;let t=100;for(let n of e){let e=(n.level-1)*12+8,r=n.text.length*7.5;t=Math.max(t,e+r+24)}return Math.min(Math.max(Math.ceil(t),200),500)}export{e as t};

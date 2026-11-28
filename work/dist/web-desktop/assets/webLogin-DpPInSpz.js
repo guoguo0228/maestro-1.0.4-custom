@@ -1,0 +1,3 @@
+var n={page:"login",login:"auth/login",logout:"auth/logout",me:"auth/me"},s=4401;var a=/^[a-z0-9][a-z0-9._-]*$/;function r(t){return t.trim().toLowerCase()}function u(t){const e=r(t);return e.length<2?"Username must be at least 2 characters.":e.length>32?"Username must be at most 32 characters.":a.test(e)?null:"Username may contain letters, digits, dots, dashes and underscores, and must start with a letter or digit."}function i(t){return typeof t!="string"||t.length<8?"Password must be at least 8 characters.":t.length>256?"Password must be at most 256 characters.":null}export{u as i,s as n,i as r,n as t};
+
+//# sourceMappingURL=webLogin-DpPInSpz.js.map

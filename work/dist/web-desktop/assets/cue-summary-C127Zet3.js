@@ -1,0 +1,3 @@
+var t={"app.startup":"App Startup","time.heartbeat":"Heartbeat Timer","time.scheduled":"Scheduled","time.once":"One-Time","file.changed":"File Change","agent.completed":"Agent Completed","github.pull_request":"Pull Request","github.issue":"GitHub Issue","github.label":"GitHub Label","task.pending":"Pending Task","cli.trigger":"CLI Trigger","webhook.received":"Webhook"};function a(n){if(!n)return"Trigger";const i=t[n];return i||n.split(".").map(e=>e&&e[0].toUpperCase()+e.slice(1)).join(" ")}function r(n){const i=n.split(":")[0]??n,e=i.match(/^(.*)-chain-(\d+)$/);return e?{base:e[1],chainIndex:Number(e[2]),fanin:!1}:i.endsWith("-fanin")?{base:i.slice(0,-6),fanin:!0}:{base:i,fanin:!1}}export{a as n,r,t};
+
+//# sourceMappingURL=cue-summary-C127Zet3.js.map

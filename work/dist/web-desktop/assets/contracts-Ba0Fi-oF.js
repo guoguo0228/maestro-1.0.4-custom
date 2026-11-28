@@ -1,0 +1,3 @@
+import{h as e}from"./useModalLayer-C7UrC8f-.js";var r=e("Moon",[["path",{d:"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z",key:"a7tn18"}]]),t=e("Power",[["path",{d:"M12 2v10",key:"mnfbl"}],["path",{d:"M18.4 6.6a9 9 0 1 1-12.77.04",key:"obofu9"}]]),n=["mon","tue","wed","thu","fri","sat","sun"];function s(a){return a.trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"")}var u={timeout_minutes:30,timeout_on_fail:"break",max_concurrent:1,queue_size:512,susfactor_enabled:!0,susfactor_threshold:.95};export{r as a,t as i,u as n,s as r,n as t};
+
+//# sourceMappingURL=contracts-Ba0Fi-oF.js.map

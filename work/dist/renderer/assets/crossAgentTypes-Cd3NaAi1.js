@@ -1,0 +1,1 @@
+var e=`#ec4899`;function t(e){return e.startsWith(`cross-agent-`)}function n(e){return t(e)&&e.slice(12)||null}export{n,t as r,e as t};

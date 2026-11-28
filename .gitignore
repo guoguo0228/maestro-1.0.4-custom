@@ -1,0 +1,12 @@
+/release/app.asar
+/baseline_dist/
+/staging_f2/test-fixtures-phase2b/
+/staging_f2/*-results.json
+/staging_f2/theme-*.png
+/node_modules/
+/staging_f1/node_modules/
+/scripts/.sandbox*/
+/.sandbox*/
+*.tmp
+*.bak
+*.log

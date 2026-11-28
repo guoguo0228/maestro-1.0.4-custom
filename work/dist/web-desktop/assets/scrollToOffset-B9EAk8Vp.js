@@ -1,0 +1,3 @@
+function E(r,e,t){if(e<0||t<0)return null;const N=document.createTreeWalker(r,NodeFilter.SHOW_TEXT);let d=0,s;for(;s=N.nextNode();){const l=s,o=(l.textContent??"").length;if(d+o>e){const a=e-d,n=document.createRange();if(n.setStart(l,a),a+t<=o)return n.setEnd(l,a+t),n;let c=t-(o-a),f=l,x=o;for(;s=N.nextNode();){const u=s,i=(u.textContent??"").length;if(i>=c)return n.setEnd(u,c),n;c-=i,f=u,x=i}return n.setEnd(f,x),n}d+=o}return null}function T(r){if(!r)return!1;const e=r.startContainer,t=e.nodeType===Node.TEXT_NODE?e.parentElement:e;return t?(t.scrollIntoView({block:"nearest",behavior:"auto"}),!0):!1}export{T as n,E as t};
+
+//# sourceMappingURL=scrollToOffset-B9EAk8Vp.js.map

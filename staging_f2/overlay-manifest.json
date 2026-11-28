@@ -1,0 +1,50 @@
+{
+  "baseSha256": "36dec3014a1af0009a7bd869c0ca30528b0b75a8d2d72407cc4f2aa8c5e91864",
+  "files": [
+    {
+      "path": "dist/main/group-chat/group-chat-storage.js",
+      "inputSha256": "cbc8ce203c25e400f65da82134370c1daf125ce333e9e8a8b459ce6f5ab57e6d",
+      "outputSha256": "b4e3c232b86fa3edfe8ce304c9ed85289bd312066b74df0f08a7aff800c9f32f"
+    },
+    {
+      "path": "dist/main/group-chat/group-chat-agent.js",
+      "inputSha256": "2f0141183caf96f2c7434b5a4f337dbd45e4c62b012317bb90b5db277bf6c667",
+      "outputSha256": "01e9c6b3fd7b3932dd173ac330a984e528b151018fdbb4c490166df165b1fd89"
+    },
+    {
+      "path": "dist/main/group-chat/group-chat-router.js",
+      "inputSha256": "76cd056e6ad95e18dc87d0a29b37ffa51c4af713bcf33640419c0547c5e5135b",
+      "outputSha256": "439550057073b1adfb8a4f0a444bbb29a355b850e8c5bf108bf9fd245106352e"
+    },
+    {
+      "path": "dist/main/ipc/handlers/groupChat.js",
+      "inputSha256": "c07887a72658482e0985fcf79f9a8575b09e9f9896bc8ab0f2451bc9620a9af1",
+      "outputSha256": "f96afeb20de626025b7cae45b213a8436c030ad894ce9b7e9841c776ad0f644d"
+    },
+    {
+      "path": "dist/main/preload.js",
+      "inputSha256": "fe35c41f3aca8aba2465f7769d9d7432dc79273115775fb806b589c7910c6017",
+      "outputSha256": "6a5436d3d8e114afef6aab7d141d2e75bae1982dfe94c2d9a462518bd25cba97"
+    },
+    {
+      "path": "dist/renderer/assets/index-Bvvul4zH.js",
+      "inputSha256": "a7e29053381bbfc3b272c70b1d2cd23b00ab2e4df45485bf00dbb2536cd07e11",
+      "outputSha256": "6cb15c495d5a789a984046b862c3d1752131ea62b98d5bea2bebee93f4ecedeb"
+    },
+    {
+      "path": "dist/renderer/assets/Modal-MwE3lmzN.js",
+      "inputSha256": "522e90cc484d97359f2be675f5b1ecb572c0f2de1ba034580e222f649167389b",
+      "outputSha256": "f05dc6733a7411695cf5f728984a26fa6a5a1f1c83bb188c6db6f23d0b6eaef0"
+    },
+    {
+      "path": "dist/main/group-chat/group-chat-membership.js",
+      "inputSha256": null,
+      "outputSha256": "6dbd4c7b5a7f93910ae460fc73e4099d2d96c1a3263ae713348f4229ae22c998"
+    },
+    {
+      "path": "dist/renderer/assets/group-chat-members.mjs",
+      "inputSha256": null,
+      "outputSha256": "40ad6ffc4e6faf815f2a725887988f8b42cfd49cd9ae29bd48bbdbfe3e9cab97"
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+"use strict";
+/**
+ * Trailing-edge debounce for the main process.
+ *
+ * The main process has no React hooks, so the renderer's `useDebouncedCallback`
+ * is unavailable here and consumers have historically hand-rolled
+ * `setTimeout`/`clearTimeout` pairs (see `app-lifecycle/settings-watcher.ts`).
+ * This is the shared, testable version: wrap a function and every call resets a
+ * timer so the wrapped function runs only once the calls stop for `waitMs`.
+ *
+ * Trailing-edge only (the wrapped function runs after the quiet period, never on
+ * the leading call) and the most recent arguments win. Returns a callable with
+ * `cancel()` (drop any pending run) and `flush()` (run a pending call now).
+ */
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.debounce = debounce;
+/**
+ * Wrap `fn` so rapid calls collapse into a single trailing call fired `waitMs`
+ * after the last call. Each invocation overwrites the pending arguments, so the
+ * eventual call sees the latest values.
+ */
+function debounce(fn, waitMs) {
+    let timer = null;
+    let pendingArgs = null;
+    const run = () => {
+        const args = pendingArgs;
+        timer = null;
+        pendingArgs = null;
+        if (args)
+            fn(...args);
+    };
+    const debounced = ((...args) => {
+        pendingArgs = args;
+        if (timer)
+            clearTimeout(timer);
+        timer = setTimeout(run, waitMs);
+    });
+    debounced.cancel = () => {
+        if (timer)
+            clearTimeout(timer);
+        timer = null;
+        pendingArgs = null;
+    };
+    debounced.flush = () => {
+        if (timer)
+            clearTimeout(timer);
+        run();
+    };
+    return debounced;
+}

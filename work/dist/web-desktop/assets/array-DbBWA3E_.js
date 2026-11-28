@@ -1,0 +1,3 @@
+var t=Array.prototype.slice;function e(r){return typeof r=="object"&&"length"in r?r:Array.from(r)}export{e as t};
+
+//# sourceMappingURL=array-DbBWA3E_.js.map

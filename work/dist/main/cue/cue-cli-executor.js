@@ -1,0 +1,385 @@
+"use strict";
+/**
+ * Cue CLI Executor - runs an `action: command` subscription whose
+ * `command.mode` is `'cli'`.
+ *
+ * Delivers a message to a target session via
+ * `maestro-cli dispatch <target> <message>`. Both `target` and `message`
+ * (default: `{{CUE_SOURCE_OUTPUT}}`) go through Cue template substitution
+ * before spawning. The same low-level {@link runMaestroCliSend} helper
+ * backs the legacy `cli_output` Phase 3 post-completion side effect in
+ * `cue-run-manager.ts` so both paths share one implementation.
+ *
+ * Historically this called `maestro-cli send <target> <message> --live`;
+ * `--live` was renamed to the dedicated `dispatch` verb in PR1 of the CLI
+ * surface refactor. The desktop `send_command` WebSocket message that
+ * underlies the dispatch is unchanged, so behavior is identical.
+ */
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.parseDispatchOutput = parseDispatchOutput;
+exports.resolveMaestroCliScriptPath = resolveMaestroCliScriptPath;
+exports.runMaestroCliSend = runMaestroCliSend;
+exports.executeCueCli = executeCueCli;
+const fs = __importStar(require("fs"));
+const path = __importStar(require("path"));
+const child_process_1 = require("child_process");
+const templateVariables_1 = require("../../shared/templateVariables");
+const cue_template_context_builder_1 = require("./cue-template-context-builder");
+const sentry_1 = require("../utils/sentry");
+const platformDetection_1 = require("../../shared/platformDetection");
+const cue_process_lifecycle_1 = require("./cue-process-lifecycle");
+/** Timeout for a single maestro-cli send invocation. */
+const CLI_SEND_TIMEOUT_MS = 30000;
+/**
+ * Cap on how much of the source output we forward - protects the CLI argv.
+ *
+ * Platform-aware because `maestro-cli send <agent-id> <message>` takes the
+ * message as a positional argv. On Windows, `CreateProcessW` imposes a hard
+ * 32,767-char ceiling on the entire command line (process path + script
+ * path + all argv + quoting), so a 100K message would fail with
+ * `ENAMETOOLONG`/`EINVAL` before the CLI even runs. 30K leaves ~2.7K of
+ * headroom for the rest of the argv. POSIX `ARG_MAX` is typically
+ * 128K-2MB, so the historic 100K cap is preserved there.
+ */
+const CLI_SEND_OUTPUT_MAX_CHARS_POSIX = 100000;
+const CLI_SEND_OUTPUT_MAX_CHARS_WINDOWS = 30000;
+const CLI_SEND_OUTPUT_MAX_CHARS = (0, platformDetection_1.isWindows)()
+    ? CLI_SEND_OUTPUT_MAX_CHARS_WINDOWS
+    : CLI_SEND_OUTPUT_MAX_CHARS_POSIX;
+/** Default message body when the user didn't override it. */
+const DEFAULT_CLI_MESSAGE_TEMPLATE = '{{CUE_SOURCE_OUTPUT}}';
+/** The dispatch flags a {@link CliSendDelivery} adds after `<target> <message>`. */
+function deliveryArgs(delivery) {
+    if (!delivery)
+        return [];
+    if ('tab' in delivery)
+        return ['--tab', delivery.tab, '--queue'];
+    return ['--new-tab'];
+}
+/**
+ * The `{ code, agentId, tabId }` a `maestro-cli dispatch` run printed. Dispatch writes
+ * one JSON object to stdout on success and on failure alike, so this is how a
+ * caller tells "tab gone" from any other refusal. `null` when stdout is not
+ * that JSON (spawn failure, a crash before output).
+ */
+function parseDispatchOutput(stdout) {
+    try {
+        const parsed = JSON.parse(stdout.trim());
+        if (!parsed || typeof parsed !== 'object')
+            return null;
+        const record = parsed;
+        return {
+            ...(typeof record.code === 'string' ? { code: record.code } : {}),
+            ...(typeof record.agentId === 'string' ? { agentId: record.agentId } : {}),
+            ...(typeof record.tabId === 'string' ? { tabId: record.tabId } : {}),
+        };
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * Resolve the bundled `maestro-cli.js` script path. Mirrors the candidate list
+ * in `maestro-cli-manager.ts` so dev/test environments (where
+ * `process.resourcesPath` is undefined or points at electron's built-in
+ * resources) still find the compiled script at `dist/cli/maestro-cli.js`.
+ */
+function resolveMaestroCliScriptPath() {
+    const candidates = [];
+    if (process.resourcesPath) {
+        candidates.push(path.join(process.resourcesPath, 'maestro-cli.js'));
+    }
+    // Dev/preserved-layout: this file compiles to dist/main/cue/cue-cli-executor.js,
+    // while the CLI is built to dist/cli/maestro-cli.js - two levels up, then `cli`.
+    candidates.push(path.resolve(__dirname, '..', '..', 'cli', 'maestro-cli.js'));
+    // Legacy single-level fallback (kept for any flattened/bundled layout).
+    candidates.push(path.resolve(__dirname, '..', 'cli', 'maestro-cli.js'));
+    for (const candidate of candidates) {
+        try {
+            fs.accessSync(candidate, fs.constants.R_OK);
+            return candidate;
+        }
+        catch {
+            continue;
+        }
+    }
+    // Fall back to the first candidate so execFile surfaces a clear ENOENT
+    // with the attempted path rather than a bare filename.
+    return candidates[0] ?? path.resolve(__dirname, '..', 'cli', 'maestro-cli.js');
+}
+/**
+ * Spawn `node maestro-cli.js dispatch <target> <message> [delivery flags]`.
+ * Used by both the primary cli executor and the legacy cli_output Phase 3
+ * path. When `runId` is provided, the child joins the shared Cue registry
+ * ({@link trackCueProcess}) so the Process Monitor lists it and Stop reaches
+ * it. The legacy cli_output Phase 3 path passes no runId: it is a side effect of
+ * an already-completed run, so it stays untracked.
+ */
+async function runMaestroCliSend(target, message, timeoutMs = CLI_SEND_TIMEOUT_MS, runId, delivery) {
+    const cliScriptPath = resolveMaestroCliScriptPath();
+    const truncated = message.substring(0, CLI_SEND_OUTPUT_MAX_CHARS);
+    const effectiveTimeout = timeoutMs > 0 ? timeoutMs : CLI_SEND_TIMEOUT_MS;
+    const extraArgs = deliveryArgs(delivery);
+    return new Promise((resolve) => {
+        let child;
+        try {
+            child = (0, child_process_1.spawn)(process.execPath, [cliScriptPath, 'dispatch', target, truncated, ...extraArgs], {
+                stdio: ['ignore', 'pipe', 'pipe'],
+                // In packaged Electron, `process.execPath` is the app binary, not
+                // Node - without this flag the spawn would launch the app instead
+                // of running maestro-cli.js. Mirrors the shims emitted by
+                // maestro-cli-manager.ts for user-facing invocations.
+                env: {
+                    ...process.env,
+                    ELECTRON_RUN_AS_NODE: '1',
+                },
+            });
+        }
+        catch (err) {
+            // Synchronous spawn throw is an unexpected process-launch failure
+            // (permissions, bad ELECTRON_RUN_AS_NODE interaction, etc.). Report
+            // to Sentry so it isn't lost - the caller still gets a `failed`
+            // result so the run flow stays intact. ENOENT (bundle not found)
+            // is already surfaced by the resolver and isn't captured.
+            const errCode = err?.code;
+            if (errCode !== 'ENOENT') {
+                (0, sentry_1.captureException)(err, {
+                    operation: 'cue:cli:spawn',
+                    cliScriptPath,
+                    target,
+                });
+            }
+            resolve({
+                ok: false,
+                exitCode: errCode ?? 'spawnError',
+                stdout: '',
+                stderr: err instanceof Error ? err.message : String(err),
+                resolvedTarget: target,
+            });
+            return;
+        }
+        let stdout = '';
+        let stderr = '';
+        const untrack = runId
+            ? (0, cue_process_lifecycle_1.trackCueProcess)(runId, {
+                child,
+                command: process.execPath,
+                args: [cliScriptPath, 'dispatch', target, ...extraArgs],
+                cwd: process.cwd(),
+                toolType: 'terminal',
+                startTime: Date.now(),
+                getStdout: () => stdout,
+                getStderr: () => stderr,
+            })
+            : undefined;
+        let settled = false;
+        let timedOut = false;
+        let timeoutTimer;
+        const finish = (exitCode, sawError) => {
+            if (settled)
+                return;
+            settled = true;
+            untrack?.();
+            if (timeoutTimer)
+                clearTimeout(timeoutTimer);
+            if (sawError)
+                stderr = stderr ? `${stderr}\n${sawError.message}` : sawError.message;
+            resolve({
+                ok: exitCode === 0,
+                exitCode,
+                stdout,
+                stderr,
+                resolvedTarget: target,
+                timedOut,
+            });
+        };
+        child.stdout?.setEncoding('utf8');
+        child.stdout?.on('data', (data) => {
+            stdout += data;
+        });
+        child.stderr?.setEncoding('utf8');
+        child.stderr?.on('data', (data) => {
+            stderr += data;
+        });
+        child.on('close', (code) => {
+            finish(code ?? 'null', null);
+        });
+        child.on('error', (error) => {
+            // Async child-process error (e.g. spawn succeeded but the child
+            // failed before emitting any output). Treat like the sync throw
+            // above - report to Sentry unless it's the expected ENOENT from
+            // a missing CLI bundle, then funnel into the normal failed path.
+            const errCode = error.code;
+            if (errCode !== 'ENOENT') {
+                (0, sentry_1.captureException)(error, {
+                    operation: 'cue:cli:childProcess:error',
+                    cliScriptPath,
+                    pid: child.pid,
+                    target,
+                });
+            }
+            finish(errCode ?? 'spawnError', error);
+        });
+        if (effectiveTimeout > 0) {
+            timeoutTimer = setTimeout(() => {
+                if (settled)
+                    return;
+                timedOut = true;
+                (0, cue_process_lifecycle_1.killCueProcess)(child);
+            }, effectiveTimeout);
+        }
+    });
+}
+/**
+ * Execute a Cue-triggered cli command (currently always `send`). Substitutes
+ * `target` + `message` with template variables then invokes maestro-cli.
+ */
+async function executeCueCli(config) {
+    const { runId, session, subscription, event, cli, templateContext, timeoutMs, onLog } = config;
+    const startedAt = new Date().toISOString();
+    const startTime = Date.now();
+    const failedResult = (message) => ({
+        runId,
+        sessionId: session.id,
+        sessionName: session.name,
+        subscriptionName: subscription.name,
+        pipelineName: subscription.pipeline_name,
+        event,
+        status: 'failed',
+        stdout: '',
+        stderr: message,
+        exitCode: null,
+        durationMs: Date.now() - startTime,
+        startedAt,
+        endedAt: new Date().toISOString(),
+    });
+    templateContext.cue = (0, cue_template_context_builder_1.buildCueTemplateContext)(event, subscription, runId);
+    const resolvedTarget = (0, templateVariables_1.substituteTemplateVariables)(cli.target, templateContext).trim();
+    if (!resolvedTarget) {
+        const message = `Cue subscription "${subscription.name}" cli target resolved to empty string (raw="${cli.target}")`;
+        onLog('warn', message);
+        return failedResult(message);
+    }
+    const messageTemplate = cli.message ?? DEFAULT_CLI_MESSAGE_TEMPLATE;
+    const resolvedMessage = (0, templateVariables_1.substituteTemplateVariables)(messageTemplate, templateContext);
+    // A `tab` that substitutes to nothing (an unset template variable) is a
+    // misconfiguration, not "use the active tab": delivering into whatever the
+    // user is looking at would be the wrong conversation.
+    let resolvedTab;
+    if (cli.tab !== undefined) {
+        resolvedTab = (0, templateVariables_1.substituteTemplateVariables)(cli.tab, templateContext).trim();
+        if (!resolvedTab) {
+            const message = `Cue subscription "${subscription.name}" cli tab resolved to empty string (raw="${cli.tab}")`;
+            onLog('warn', message);
+            return failedResult(message);
+        }
+    }
+    // Surface argv truncation so users notice when output is cut - on
+    // Windows this cap is much tighter (30K vs 100K on POSIX) to stay
+    // under the 32K CreateProcessW command-line ceiling.
+    if (resolvedMessage.length > CLI_SEND_OUTPUT_MAX_CHARS) {
+        onLog('warn', `[CUE] "${subscription.name}" cli message truncated from ${resolvedMessage.length} to ${CLI_SEND_OUTPUT_MAX_CHARS} chars (platform argv cap)`);
+    }
+    const tabNote = resolvedTab ? ` --tab ${resolvedTab} --queue` : '';
+    onLog('cue', `[CUE] Executing cli run ${runId}: "${subscription.name}" → maestro-cli dispatch ${resolvedTarget}${tabNote} (message length=${resolvedMessage.length})`);
+    try {
+        // Treat <=0 as "no explicit cap - use default" rather than clamping to
+        // 1ms (which would kill the process almost immediately). When the
+        // caller-supplied timeout exceeds our hard cap, log it so the clamp is
+        // observable - a silent reduction would mask a surprising kill.
+        if (timeoutMs > CLI_SEND_TIMEOUT_MS) {
+            onLog('warn', `[CUE] "${subscription.name}" cli timeout ${timeoutMs}ms clamped to ${CLI_SEND_TIMEOUT_MS}ms`);
+        }
+        const clampedTimeout = timeoutMs > 0 ? Math.min(timeoutMs, CLI_SEND_TIMEOUT_MS) : CLI_SEND_TIMEOUT_MS;
+        let result = await runMaestroCliSend(resolvedTarget, resolvedMessage, clampedTimeout, runId, resolvedTab ? { tab: resolvedTab } : undefined);
+        // The tab was closed between scheduling and firing. The prompt still has
+        // to land somewhere the user will see it: a new tab of the same agent,
+        // announced by a toast so the move is not silent.
+        if (resolvedTab &&
+            !result.ok &&
+            !result.timedOut &&
+            parseDispatchOutput(result.stdout)?.code === 'TAB_NOT_FOUND') {
+            onLog('warn', `[CUE] "${subscription.name}" tab ${resolvedTab} no longer exists - delivering to a new tab`);
+            result = await runMaestroCliSend(resolvedTarget, resolvedMessage, clampedTimeout, runId, {
+                newTab: true,
+            });
+            const fallback = result.ok ? parseDispatchOutput(result.stdout) : null;
+            config.onTabFallback?.({
+                agentId: fallback?.agentId ?? resolvedTarget,
+                requestedTab: resolvedTab,
+                newTabId: fallback?.tabId ?? null,
+            });
+        }
+        const status = result.timedOut ? 'timeout' : result.ok ? 'completed' : 'failed';
+        if (result.timedOut) {
+            onLog('warn', `[CUE] "${subscription.name}" cli dispatch timed out after ${clampedTimeout}ms - process killed`);
+        }
+        else if (!result.ok) {
+            onLog('warn', `[CUE] "${subscription.name}" cli dispatch failed: exit=${result.exitCode} stderr=${result.stderr.slice(0, 500)}`);
+        }
+        else {
+            onLog('cue', `[CUE] "${subscription.name}" cli dispatch delivered to ${resolvedTarget}`);
+        }
+        // CueRunResult only carries numeric exit codes; spawn-failure string codes
+        // (ENOENT etc.) are reported in stderr and surface as exitCode=null.
+        const numericExit = typeof result.exitCode === 'number' ? result.exitCode : null;
+        return {
+            runId,
+            sessionId: session.id,
+            sessionName: session.name,
+            subscriptionName: subscription.name,
+            pipelineName: subscription.pipeline_name,
+            event,
+            status,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            exitCode: numericExit,
+            durationMs: Date.now() - startTime,
+            startedAt,
+            endedAt: new Date().toISOString(),
+        };
+    }
+    catch (err) {
+        (0, sentry_1.captureException)(err, {
+            operation: 'cue:cliExecutor',
+            subscription: subscription.name,
+            target: resolvedTarget,
+        });
+        const message = `cli dispatch threw: ${err instanceof Error ? err.message : String(err)}`;
+        onLog('warn', `[CUE] "${subscription.name}" ${message}`);
+        return failedResult(message);
+    }
+}

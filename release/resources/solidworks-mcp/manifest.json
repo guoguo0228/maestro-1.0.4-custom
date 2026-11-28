@@ -1,0 +1,647 @@
+{
+  "schemaVersion": 1,
+  "name": "solidworks-mcp",
+  "displayName": "SolidWorks MCP Runtime (trimmed)",
+  "version": "2.2.0",
+  "bundleVersion": "1.0.1",
+  "builtAt": "2026-11-28T12:55:52.2005611+08:00",
+  "source": "D:\\Codex\\tools\\solidworks-automation-v2.2.0",
+  "entry": "mcp-server/server.py",
+  "requirements": "mcp-server/requirements.txt",
+  "fullRequirements": "requirements.txt",
+  "platform": "win32",
+  "fileCount": 122,
+  "totalBytes": 1815077.0,
+  "excluded": [
+    ".git",
+    ".github",
+    "docs",
+    "examples",
+    "tests",
+    "assets",
+    "references",
+    "apps/desktop/cad_workbench/app.py",
+    "apps/desktop/cad_workbench/style.py",
+    "install.js",
+    "build_*.py",
+    "release_check.py",
+    "validate_*.py",
+    "sync_bundled_skill.py",
+    "stability_regression.py",
+    "__pycache__",
+    "*.pyc",
+    ".env*"
+  ],
+  "files": [
+    {
+      "path": "apps/desktop/__init__.py",
+      "size": 44,
+      "sha256": "2d47b089008850cc4b516b888f7069239cbc631ff665ff56db175b1950db70e7"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/__init__.py",
+      "size": 64,
+      "sha256": "030ced6a365d76fc3eff983af268457b1b8e5f8ebc1f9476ba3c95910bc68823"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/agent_contracts.py",
+      "size": 20646,
+      "sha256": "fbc26c32ebd3beb7ab4b9d8b9c5725ffdc920521994f06c7734322226bfabdac"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/agent_providers.py",
+      "size": 11650,
+      "sha256": "6589ec8c793ff3422671b1161118d512e10c83c1ba51de1769eb849941bf4243"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/artifact_ledger.py",
+      "size": 11531,
+      "sha256": "e9f6eb7d44e563f1ac46bc66d279018c8729f699bde9834a82467ac0f191c35b"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/cad_core_contracts.py",
+      "size": 6391,
+      "sha256": "e51f0c5f28db8da1471ba937ac0696d2d4d7f2331903e30c36948b5e6942336f"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/core.py",
+      "size": 5875,
+      "sha256": "c722e04e475686c5b76173e0a578dada4a61c4c39df98adb8c1dbf80fcb9014a"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/engineering_orchestrator.py",
+      "size": 28630,
+      "sha256": "00b28741b18c712a512e1814657eba98042eb254c556dd1bbe37da0e47d20bfd"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/knowledge_retrieval.py",
+      "size": 15797,
+      "sha256": "483ab185125dba48a6003879b5799ba130143029983cfc5dff4f1077f7cba638"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/mock_runner.py",
+      "size": 11273,
+      "sha256": "7de998936dc4cde88c09e1c2165202af4eb2b55fe73df469c80bc4ecbb673483"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/queue_worker.py",
+      "size": 71003,
+      "sha256": "987c0d9013192e6c47cfe774167b10ffb1f83e967d06f08bf0fe61088dcf8ee0"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/reviewer_gate.py",
+      "size": 24071,
+      "sha256": "68976a653f5f986852666882b738b91992b264f3bd66e653df861a75cdacc299"
+    },
+    {
+      "path": "apps/desktop/cad_workbench/worker_health.py",
+      "size": 2812,
+      "sha256": "e672cf20cea44661047411d1f9536d4f3ada45abfbc10e1e7bd5e333b6a0d27f"
+    },
+    {
+      "path": "capabilities.yaml",
+      "size": 33270,
+      "sha256": "74eb7432c759fb7516ca6ee35c4f74ed43760931e69ddab8865a53f25f5c7da5"
+    },
+    {
+      "path": "mcp-server/approval.py",
+      "size": 15854,
+      "sha256": "067931482582e731295957043126af61b68e6197ccbc1eda76b8ddcb22f333e0"
+    },
+    {
+      "path": "mcp-server/artifact_access.py",
+      "size": 4591,
+      "sha256": "1150b5ec947a4d511751218f420a4cc63ab22db585307c6486e653c39f105b19"
+    },
+    {
+      "path": "mcp-server/discovery.py",
+      "size": 13776,
+      "sha256": "685f82bd212ba9467d36d250a77da81a630ad0539ee8a3d0bea250ffa66dcdf5"
+    },
+    {
+      "path": "mcp-server/document_identity.py",
+      "size": 3879,
+      "sha256": "6186ae818532efd3c06fdb061ce5f2a972b2cee6caf8fac39be0248bb73d88e0"
+    },
+    {
+      "path": "mcp-server/gate.py",
+      "size": 13518,
+      "sha256": "413f6858195b04334b4f29ce434151ec937f9c5b97e8ca0b1f42706f8b021980"
+    },
+    {
+      "path": "mcp-server/http_transport.py",
+      "size": 996,
+      "sha256": "ef46c82734180cc3f70b9bd956dd5a92d3d798fe8e250616121f7114f957adda"
+    },
+    {
+      "path": "mcp-server/policy.py",
+      "size": 10563,
+      "sha256": "63db2149ed4d78476bcaf49ed830c223c1f0a12e5e8cc788cf16e8db85e92f55"
+    },
+    {
+      "path": "mcp-server/requirements.txt",
+      "size": 149,
+      "sha256": "2bebe8d04bedc00665d732aa03e865f0d9e2eb457474fec19a0b15d9c9066f01"
+    },
+    {
+      "path": "mcp-server/server.py",
+      "size": 170791,
+      "sha256": "5c9ef52d2df7bbe00c2f84e55a3148de1054c629cc41f824144ff5846605dac9"
+    },
+    {
+      "path": "profiles/drc/drilling_panel.json",
+      "size": 727,
+      "sha256": "835ff8538e76b87f90ca9d87317eef3402b10dd0a283c07139a42d11cfe0f8f4"
+    },
+    {
+      "path": "profiles/drc/injection_shell.json",
+      "size": 635,
+      "sha256": "1aa6e3698e87bfc16d08f648b70bc082161861951ce209a6112ca98eefe4b724"
+    },
+    {
+      "path": "profiles/drc/machined_bracket.json",
+      "size": 734,
+      "sha256": "58967628e8f6ed963740bf95617c314a75128c94791039215b3533f20d0a8abb"
+    },
+    {
+      "path": "profiles/drc/sheet_metal_panel.json",
+      "size": 397,
+      "sha256": "5897abdd6d0b7b02034bc00f9ff8bad08a88191d7a72bc368f6eaae23654fbee"
+    },
+    {
+      "path": "README-BUNDLE.md",
+      "size": 6060,
+      "sha256": "0ac05b8b0ad7fd17bb0b611970f71a28b1814a10a1158e1b731e2086cf728151"
+    },
+    {
+      "path": "requirements-mesh.txt",
+      "size": 58,
+      "sha256": "279a6725d246ab156da16c271537eb00ed23845710e5c8a84ef9fcb071241e0f"
+    },
+    {
+      "path": "requirements-occt.txt",
+      "size": 49,
+      "sha256": "9f3c206349ae7bf0621ee03fb25774aba1fd174ee478d39fd6e8683f3a995fe2"
+    },
+    {
+      "path": "requirements-pdf.txt",
+      "size": 18,
+      "sha256": "815535bedc15d67fe2d42b12742a28400138294729dd40044583aaf41982c70b"
+    },
+    {
+      "path": "requirements.txt",
+      "size": 239,
+      "sha256": "0053ce7ae2517acbd9e764024e0cec2c14a92012098e81051e345917e5e89534"
+    },
+    {
+      "path": "scripts/__init__.py",
+      "size": 912,
+      "sha256": "c802f3e3f2fc81f196459beb5a6d3775359ec6dc092fb1e1b09e24b41b4d4cca"
+    },
+    {
+      "path": "scripts/advanced_geometry_ocp.py",
+      "size": 26834,
+      "sha256": "92e00c54fd1b89059c0715474c7029db931a316c9d8f8c41f5bba1dc11a2414a"
+    },
+    {
+      "path": "scripts/advanced_geometry.py",
+      "size": 13291,
+      "sha256": "28110c13dcee8e8e86e38320e3e39f64a3a8be55291c72f9ee1924064cf388f1"
+    },
+    {
+      "path": "scripts/advanced_surface_ocp.py",
+      "size": 29264,
+      "sha256": "04aff9568788cdb8fbbaf7221a708c7cfd0e6d4025f114dea1f87a34e77baf1a"
+    },
+    {
+      "path": "scripts/api_environment.py",
+      "size": 10091,
+      "sha256": "49aa4e8e09672e17ccd7925178a4c69bb3c91ebe32e227ed828fc88f35684f6b"
+    },
+    {
+      "path": "scripts/api_help_restore.py",
+      "size": 12063,
+      "sha256": "c2350c38b7c83977d33c874af772a23c10e72fcfa6efc9a83c860967c1e07fe5"
+    },
+    {
+      "path": "scripts/api_intent.py",
+      "size": 3789,
+      "sha256": "43a85d5acd98001dce5cfb64835b4cbc1228c13aa48be466d33ee1fe70c49af3"
+    },
+    {
+      "path": "scripts/backend_router.py",
+      "size": 3195,
+      "sha256": "0fc8fae8c0c419fe49029390a0dac09d5008c417dd249d11481e19b3b91383b0"
+    },
+    {
+      "path": "scripts/build_from_spec.py",
+      "size": 18900,
+      "sha256": "5a66db36ae1dc9f74d4dee5f4fd7f1cab5dfa371345529412c233aa9ca0eb196"
+    },
+    {
+      "path": "scripts/cad_diagnostics.py",
+      "size": 2625,
+      "sha256": "81eb303348bc3de3748e117484f7e9e0ad7fa155af8cae937259e297b6bff2b7"
+    },
+    {
+      "path": "scripts/cad_doctor.py",
+      "size": 15171,
+      "sha256": "51b412226dc709b822081d53b717418bb58631342394215d23aa0792791edaf9"
+    },
+    {
+      "path": "scripts/cad_installation.py",
+      "size": 14197,
+      "sha256": "c9b0e9f86db41434010d78103bc302e0e876831b71a5b0dd7a7b16ec0f708ea3"
+    },
+    {
+      "path": "scripts/cad_studio.py",
+      "size": 17118,
+      "sha256": "124ea5d5f9f00e45b7fb55d2c6a1b5a62a57eff1ed4d7d669da1f6554007d8bf"
+    },
+    {
+      "path": "scripts/capabilities.py",
+      "size": 10463,
+      "sha256": "0f77e0b9877c17840dda3ce7e63c65e28fd437c8ff17bd3b54793469b966862a"
+    },
+    {
+      "path": "scripts/core/__init__.py",
+      "size": 3075,
+      "sha256": "4b28a42fc6fa2ef4afb10238d2e44c558388cfd3e57d897724ee44b863ddfe7c"
+    },
+    {
+      "path": "scripts/core/capability.py",
+      "size": 5935,
+      "sha256": "41bb79f03c2ba15a6fbed55382e6d622fb28d11c4e00ca970461fdba4b3bc25e"
+    },
+    {
+      "path": "scripts/core/execution.py",
+      "size": 14481,
+      "sha256": "b5789a2292934f97006c6836463d89738b6b6115d323edcd9f01d2d60fe48f15"
+    },
+    {
+      "path": "scripts/core/recovery.py",
+      "size": 21485,
+      "sha256": "175a0724fe5264663fe4411ba1322e46b5ea05b0fa6d9b175324566370d394ca"
+    },
+    {
+      "path": "scripts/core/state.py",
+      "size": 16325,
+      "sha256": "ee221ff47222a07a06ac8add5086007954faaf25d193322361756210e5f556d7"
+    },
+    {
+      "path": "scripts/core/trace.py",
+      "size": 6401,
+      "sha256": "6dc25c6a36fef4130b43e6aed22c979f7bd02c7a3f55f5e5bb22a5c90a94c44d"
+    },
+    {
+      "path": "scripts/core/verification.py",
+      "size": 13573,
+      "sha256": "c005163373eb76d240385a8ee2e13aecd072098cf12fdae1bd6e8bf2e1abac3b"
+    },
+    {
+      "path": "scripts/delivery_compare.py",
+      "size": 3465,
+      "sha256": "795b64ea3cd69aaab32c07c26edb8ffa851f2b22b1d378afcb9754056b9a5f31"
+    },
+    {
+      "path": "scripts/design_audit.py",
+      "size": 13689,
+      "sha256": "3796978aab3025748bedbfe29925ae19801517e3357b4ad46a68fd3d4328ce7a"
+    },
+    {
+      "path": "scripts/design_rule_check.py",
+      "size": 52671,
+      "sha256": "cb8529c06feae022a6f740ae5a949fa673cfaa74af679a3fddca7f32751a4ee9"
+    },
+    {
+      "path": "scripts/design_rule_profiles.py",
+      "size": 10648,
+      "sha256": "4eeaaa926319120181aeeed67a67b916033494fe9040d6548adf9aae3c3e156f"
+    },
+    {
+      "path": "scripts/design_spec.py",
+      "size": 20764,
+      "sha256": "d638c0fa3b6d53b8ae780f8324efc4794209fa211bbc0087886d924c74536b97"
+    },
+    {
+      "path": "scripts/dfm_profiles.py",
+      "size": 13242,
+      "sha256": "11809137615b23bbf4e3c62f9885ebdde420e1cd0278ff3faabb07db6d387c64"
+    },
+    {
+      "path": "scripts/dfm_review.py",
+      "size": 54784,
+      "sha256": "9784c4bf7b799d0951cbecc24c3e78e78744bbdb43f66ccee8f497d8335416d9"
+    },
+    {
+      "path": "scripts/drawing_spec.py",
+      "size": 752,
+      "sha256": "507633966cfee0a9b51afe54f1af5087163dc38c578bfbcf2777e85618574e98"
+    },
+    {
+      "path": "scripts/drive_sizing.py",
+      "size": 20301,
+      "sha256": "d5e9acf4c7d23b2d5b8a64cb5de5fc0588e927c352583e02b21d1156d1ec111b"
+    },
+    {
+      "path": "scripts/dxf_preview_scene.py",
+      "size": 7955,
+      "sha256": "df13fdae1d6a4d065642e670fc879f6e97228acaeb1ed34b0feebf74e2ac5d66"
+    },
+    {
+      "path": "scripts/fastener_audit.py",
+      "size": 13965,
+      "sha256": "bbf4b2b3187956c035caf4fcd7da727c813effee6db919beee103b9b1f24e7c1"
+    },
+    {
+      "path": "scripts/fea_analysis.py",
+      "size": 47004,
+      "sha256": "352b2cbf0b703533a54d4ac17257879085b497e3e70b74037b408c44b7309dbb"
+    },
+    {
+      "path": "scripts/fea_convergence.py",
+      "size": 12113,
+      "sha256": "b74ad8a29f289b3b2d6bc8442b73f1b6317c24e111a2f569b637d745cd50cd9a"
+    },
+    {
+      "path": "scripts/headless_cad_writer.py",
+      "size": 34986,
+      "sha256": "7524949b53f26dfdd014bb06e2e6e705df369c3f5eef1ab18145d2fa9fb2e91d"
+    },
+    {
+      "path": "scripts/headless_occt_service.py",
+      "size": 13972,
+      "sha256": "07b4a7252128be2aff54fc6f48bd1a11de7f6d53782f5d75602756c2623b1f1d"
+    },
+    {
+      "path": "scripts/http_boundary.py",
+      "size": 2276,
+      "sha256": "4aaab283680c5088066fcdebe3ab76b7f7feda52da8da5eeb8d5bf143c1dc0e9"
+    },
+    {
+      "path": "scripts/local_api_evidence.py",
+      "size": 10836,
+      "sha256": "1a86b776d2b0c4e802b44eaef406037c9b340064af422848bcf3bb54ce3aa891"
+    },
+    {
+      "path": "scripts/parallel_api_lookup.py",
+      "size": 8285,
+      "sha256": "f7dc979738912a943a624d87f779e33fd7815c164c68279346581885cb90c9df"
+    },
+    {
+      "path": "scripts/routing_review.py",
+      "size": 27529,
+      "sha256": "b4b2c92f24494d1a8fb2f39b793a01a3a4edebd1d71dc179eadef6ba6d66385c"
+    },
+    {
+      "path": "scripts/standard_parts_geometry.py",
+      "size": 17548,
+      "sha256": "e5b0c641f1cd558a768e60c636609184f0ef956bbd4dfeaaaade0fd83fe318e2"
+    },
+    {
+      "path": "scripts/sw_addin_host.py",
+      "size": 7537,
+      "sha256": "4dc3162091aa93140c06c08c9cd4a9f2af6add9ebce70e08e148ac748997b912"
+    },
+    {
+      "path": "scripts/sw_api_lookup.py",
+      "size": 32579,
+      "sha256": "b48d4b09c99e4524775d32b2f457c8f30ba11f78d80f102b9b5c8b77d95b7dd1"
+    },
+    {
+      "path": "scripts/sw_appearance.py",
+      "size": 7369,
+      "sha256": "732f51242a5542844c6fe5f9c5e14d82d4e61281f7febbf90ccadfa992ec07be"
+    },
+    {
+      "path": "scripts/sw_assembly_rename.py",
+      "size": 20555,
+      "sha256": "17783526b4bff44d4e1f3bcbaddc666d59d71304fc3bf655690724c2ea369ed5"
+    },
+    {
+      "path": "scripts/sw_assembly.py",
+      "size": 31715,
+      "sha256": "ef789063a8db9125a6e9ea4c4b3e17ec62e53b162aebb1672895ee5a2b865843"
+    },
+    {
+      "path": "scripts/sw_capability_probe.py",
+      "size": 8152,
+      "sha256": "7b004891246e3ba32d8f8e79d107db2d0751d9bbb01e202e4376f8f56766af63"
+    },
+    {
+      "path": "scripts/sw_connect.py",
+      "size": 27826,
+      "sha256": "32aef993532ca1db6eabd5118bdda87474bdeea2812612a20e27a4c077baa460"
+    },
+    {
+      "path": "scripts/sw_delivery_comtypes_worker.py",
+      "size": 2705,
+      "sha256": "28a34e0d1630d477ceee525342837341476bdf282563fcfa2443e1fe56c4bb2e"
+    },
+    {
+      "path": "scripts/sw_delivery.py",
+      "size": 61749,
+      "sha256": "afa33f2f175dee9ac2a40cad44c38e030cf2a8fd0a41b2c7c15bd8dd20ca1517"
+    },
+    {
+      "path": "scripts/sw_document_data.py",
+      "size": 13421,
+      "sha256": "8833aa8aa115439954214dfcceaf490e56914a3935e2812c383e454e04d14df2"
+    },
+    {
+      "path": "scripts/sw_drawing_native.py",
+      "size": 19032,
+      "sha256": "0d4d4cd3a0c209a94768b143227570a124d86b4f311b16e685cbf9d816fe1eb2"
+    },
+    {
+      "path": "scripts/sw_drawing_package.py",
+      "size": 10545,
+      "sha256": "d7153ab4dfb86ca031a17e6b99f9487c560d82ef7dadab24c7d2d4cb104ca0bf"
+    },
+    {
+      "path": "scripts/sw_drawing_review.py",
+      "size": 764,
+      "sha256": "c1c1aa02f5a8024fda6296683631933f696efafd76b8ee5429d8a941c885915f"
+    },
+    {
+      "path": "scripts/sw_drawing.py",
+      "size": 1029,
+      "sha256": "643ff699d0f55b36f3ddc684522f4f7c975d5948094b7a023ec037512f672b48"
+    },
+    {
+      "path": "scripts/sw_edge_select.py",
+      "size": 21570,
+      "sha256": "eb19cb1a60b79e561f732a61cf71ac0e9e464058c709c7d38a6c25191d87bc05"
+    },
+    {
+      "path": "scripts/sw_entity_reference.py",
+      "size": 3279,
+      "sha256": "ba80f5d04239e1eff81fdd8717d87b70e6c920739a13b5af26b2dccef48951a2"
+    },
+    {
+      "path": "scripts/sw_export.py",
+      "size": 14267,
+      "sha256": "5173e0036d39fd6753105ff8ed72079949d92000c3afe15baa14068934147baf"
+    },
+    {
+      "path": "scripts/sw_file_load.py",
+      "size": 3403,
+      "sha256": "6728eed907df542bfa1d5b150cbc6cc6c66c0e1114cf397276d30a444ad6456c"
+    },
+    {
+      "path": "scripts/sw_file_rename.py",
+      "size": 6560,
+      "sha256": "1db40b1ff76db3f9a2045c1f608636ad6659642ec9fb74a244e778e1b35348a0"
+    },
+    {
+      "path": "scripts/sw_gdt_annotation.py",
+      "size": 17266,
+      "sha256": "53a1ba9820ec299985df748e93ff872996cf3a723572310d74573026af89332e"
+    },
+    {
+      "path": "scripts/sw_gdt_copy.py",
+      "size": 22295,
+      "sha256": "fef43bf4d53eb17f6f91bdf8a9fb476b548258cec910e25991e586aadcfbe5cb"
+    },
+    {
+      "path": "scripts/sw_gdt_options.py",
+      "size": 18283,
+      "sha256": "0a6ed0316f9431998269ea3cbec9a83d9b2066ad9a983f134deec50fae3570b6"
+    },
+    {
+      "path": "scripts/sw_gear.py",
+      "size": 13059,
+      "sha256": "57aac7f0b0154b050d73f2864bd5c70914cbe3acd9cfe8a7adebcbb96811c758"
+    },
+    {
+      "path": "scripts/sw_hole_features.py",
+      "size": 12865,
+      "sha256": "248ed52385728e57806f35d21c255d39243e7182cc9e000493c8f1701dbf1eca"
+    },
+    {
+      "path": "scripts/sw_import_mesh_reference.py",
+      "size": 8944,
+      "sha256": "6267ae95bab8eb4f802b9eeee936f0cb97942e4f5ed517124e2be4013257b041"
+    },
+    {
+      "path": "scripts/sw_live_preview.py",
+      "size": 6784,
+      "sha256": "38c518f84aa3fe42f71c40266ed05400966dde7566c0ee71025aedd5bb5bf8a9"
+    },
+    {
+      "path": "scripts/sw_macro_guard.py",
+      "size": 12747,
+      "sha256": "253c064e6d1bb8da2af697e718de0546eb2d0122b4fd2e0ece74dcd60802c1e6"
+    },
+    {
+      "path": "scripts/sw_mcp_approve.py",
+      "size": 5471,
+      "sha256": "56b88b1afb16375a00d4e3971aef4cfeb8d389122c2e2388e7aa0a4f54a261c5"
+    },
+    {
+      "path": "scripts/sw_measure.py",
+      "size": 16072,
+      "sha256": "d6108101f45574ced2d1af4d11d161600d1245eaf9989b0c29f5bbe828e4f186"
+    },
+    {
+      "path": "scripts/sw_motion.py",
+      "size": 19696,
+      "sha256": "e8c6fe39e722205ca76633a5421108c86e6f678d0d6cc010a8d61d370b568f0d"
+    },
+    {
+      "path": "scripts/sw_native_wire.cs",
+      "size": 14300,
+      "sha256": "6911e552df9b7e286ab5103d9fd1b55303c36091c4626c4ba206a0fbc833f59c"
+    },
+    {
+      "path": "scripts/sw_native_wire.ps1",
+      "size": 1038,
+      "sha256": "717929b3a002d12b410778aee8e293c7bddd782343baf9d3d5f5698c9e2e40eb"
+    },
+    {
+      "path": "scripts/sw_native_wire.py",
+      "size": 7701,
+      "sha256": "174a11aa3f8cc120104877a9e035e9f4e0661b18499196edfa177fe5c7f52bd1"
+    },
+    {
+      "path": "scripts/sw_part.py",
+      "size": 34830,
+      "sha256": "5661ebb75bee0a8c11a2e31acee078111c3dc7d3ae90e0782a56e5d5034ea066"
+    },
+    {
+      "path": "scripts/sw_pattern.py",
+      "size": 5142,
+      "sha256": "f855673ee3c130d6d5d1ef9f64d9b44877178dd018f956e9078caebd635f2a15"
+    },
+    {
+      "path": "scripts/sw_preflight.py",
+      "size": 9755,
+      "sha256": "3b96f29dd1ea2c9e1019e59765fcb834d3d0c74634f2c5b474de432bd6c997d9"
+    },
+    {
+      "path": "scripts/sw_process.py",
+      "size": 2779,
+      "sha256": "b2be0f62ebc3d7150bdaf8b4aaf90f0ba590f786e4df27c227f9732dde55dc39"
+    },
+    {
+      "path": "scripts/sw_read_guard.py",
+      "size": 569,
+      "sha256": "0d02e4f55e6ffcc9af268f0f7ed0bbbe604780cbbd0dc7cbbe5a3070b73b1d10"
+    },
+    {
+      "path": "scripts/sw_rename_copy.py",
+      "size": 10913,
+      "sha256": "718b479e3f0521ddbe2e7596e3f837cf061e79227d1954b984a73efa8cad512b"
+    },
+    {
+      "path": "scripts/sw_review.py",
+      "size": 57436,
+      "sha256": "c5bdfe4be22e21fcbc1d308004c312260d868fc64ddac5d2baf626b7ee91914e"
+    },
+    {
+      "path": "scripts/sw_session.py",
+      "size": 9635,
+      "sha256": "35ccfc2090c3813ee27f3b563ea5c723fd5c9a9a10bd192e4a0df9f513c053b0"
+    },
+    {
+      "path": "scripts/sw_sheet_metal.py",
+      "size": 6330,
+      "sha256": "cfab5c1abaa3b8eec03f54cc2e1b296e5f5238787488f54b5e58b9a1448afe2e"
+    },
+    {
+      "path": "scripts/sw_sketch_quality.py",
+      "size": 5382,
+      "sha256": "81303a3c160aa43e00ba09e1f3d30a510e8228377d04e4ddaa6eae80aca9fcf3"
+    },
+    {
+      "path": "scripts/sw_spring.py",
+      "size": 8890,
+      "sha256": "7d0fcb3a83a9951963f977bd10811b6d35df5238165f9f53fe68a56fd2cd1e7a"
+    },
+    {
+      "path": "scripts/sw_sprocket.py",
+      "size": 4063,
+      "sha256": "24e4c076592e98d5d79be3a97d2bce3ae93089acab9be9433b7b56b8672b609c"
+    },
+    {
+      "path": "scripts/sw_tolerance_extract.py",
+      "size": 8387,
+      "sha256": "1da0f75b5c84de4be284a8b132af9a526fcc880fa9f6fce86abd260f44e7fb5b"
+    },
+    {
+      "path": "scripts/sw_weldment.py",
+      "size": 16972,
+      "sha256": "7eea8fcb59bd53869083f807d30065c73204f26d7490f48e75f143118bf4951f"
+    },
+    {
+      "path": "subskills/solidworks-engineering-drawing/schemas/drawing_spec.schema.json",
+      "size": 18334,
+      "sha256": "df52d6a5d8c154409521fd2ac6ebed78da906b428b116b29f0e9e5401c69c155"
+    },
+    {
+      "path": "subskills/solidworks-engineering-drawing/schemas/gdt_copy_spec.schema.json",
+      "size": 13018,
+      "sha256": "72a202799fb6cfcbc0194b2f9283b82da0b2eb6a4074a89e3558ca18f79e38da"
+    }
+  ]
+}

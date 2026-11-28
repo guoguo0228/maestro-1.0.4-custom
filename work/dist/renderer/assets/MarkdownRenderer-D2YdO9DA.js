@@ -1,0 +1,1 @@
+import{a as e}from"./rolldown-runtime-BWaJ3C7D.js";import{o as t,s as n}from"./vendor-diff-CKYzT_-8.js";import{t as r}from"./Markdown-BmlIHX3x.js";var i=e(n()),a=t(),o=(0,i.memo)(e=>(0,a.jsx)(r,{preset:`chat`,...e}));o.displayName=`MarkdownRenderer`;export{o as t};

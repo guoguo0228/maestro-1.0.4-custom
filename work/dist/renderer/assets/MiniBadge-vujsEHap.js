@@ -1,0 +1,1 @@
+import{o as e}from"./vendor-diff-CKYzT_-8.js";var t=e();function n({label:e,theme:n,color:r,title:i,className:a=``,style:o,testId:s}){let c=r??n.colors.accent;return(0,t.jsx)(`span`,{className:`flex-shrink-0 px-1 py-0.5 rounded text-3xs font-bold uppercase tracking-wide ${a}`,style:{backgroundColor:`${c}20`,color:c,...o},title:i,"data-testid":s,children:e})}export{n as t};

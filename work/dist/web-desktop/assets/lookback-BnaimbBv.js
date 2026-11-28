@@ -1,0 +1,3 @@
+import{m as e}from"./History-xDem2yOK.js";function i(t){return t===null?0:Math.ceil(t/24)}function l(t){return e.find(n=>n.hours===t)?.bucketCount??24}function f(t){if(t<=0)return null;const n=t*24;for(const o of e)if(o.hours!==null&&o.hours>=n)return o.hours;return null}function c(t){const n=t%100;if(n>=11&&n<=13)return"th";switch(t%10){case 1:return"st";case 2:return"nd";case 3:return"rd";default:return"th"}}function k(t,n=Date.now()){if(t===null)return null;const o=new Date(n-t*60*60*1e3),u=o.toLocaleDateString("en-US",{weekday:"long"}),a=o.toLocaleDateString("en-US",{month:"long"}),r=o.getDate();return`${u} ${a} ${r}${c(r)}`}export{i,f as n,k as r,l as t};
+
+//# sourceMappingURL=lookback-BnaimbBv.js.map

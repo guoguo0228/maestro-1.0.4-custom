@@ -1,0 +1,536 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.TEMPLATE_VARIABLES_GENERAL = exports.TEMPLATE_VARIABLES = void 0;
+exports.getMaestroCLIPath = getMaestroCLIPath;
+exports.substituteTemplateVariables = substituteTemplateVariables;
+const deep_link_urls_1 = require("./deep-link-urls");
+const additionalDirectories_1 = require("./additionalDirectories");
+/**
+ * Template Variable System for Auto Run and Custom AI Commands
+ *
+ * Available variables (case-insensitive):
+ *
+ * Conductor Variables (the Maestro user):
+ *   {{CONDUCTOR_PROFILE}} - User's About Me profile (from Settings → General)
+ *
+ * Agent Variables:
+ *   {{AGENT_ID}}          - Agent UUID (Maestro agent identifier, for CLI commands)
+ *   {{AGENT_NAME}}        - Agent name
+ *   {{AGENT_PATH}}        - Agent home directory path (full path to project)
+ *   {{AGENT_GROUP}}       - Agent's group name (if grouped)
+ *   {{AGENT_SESSION_ID}}  - Agent session ID (for conversation continuity)
+ *   {{AGENT_HISTORY_PATH}} - Path to agent's history JSON file (for task recall)
+ *   {{TAB_ID}}            - This conversation's AI tab ID (for CLI targeting; empty on headless spawns)
+ *   {{TAB_NAME}}          - Custom tab name (alias: SESSION_NAME)
+ *   {{TOOL_TYPE}}         - Agent type (claude-code, codex, opencode, factory-droid)
+ *
+ * Path Variables:
+ *   {{CWD}}               - Current working directory
+ *   {{AUTORUN_FOLDER}}    - Auto Run documents folder path
+ *   {{ADDITIONAL_DIRECTORIES}} - Markdown block of extra granted directories (empty when none)
+ *   {{WORKTREE_BASE_PATH}} - Directory where this agent's git worktrees are created (empty when none is configured)
+ *
+ * Auto Run Variables:
+ *   {{DOCUMENT_NAME}}     - Current Auto Run document name (without .md)
+ *   {{DOCUMENT_PATH}}     - Full path to current Auto Run document
+ *   {{LOOP_NUMBER}}       - Current loop iteration (5-digit padded, e.g., 00001)
+ *   {{GOAL}}              - Goal-Driven Auto Run: the free-text objective the agent pursues
+ *   {{GOAL_EXIT_CRITERIA}} - Goal-Driven Auto Run: free-text description of what "done" looks like
+ *
+ * Date/Time Variables:
+ *   {{DATE}}              - Current date (YYYY-MM-DD)
+ *   {{TIME}}              - Current time (HH:MM:SS)
+ *   {{DATETIME}}          - Full datetime (YYYY-MM-DD HH:MM:SS)
+ *   {{TIMESTAMP}}         - Unix timestamp in milliseconds
+ *   {{DATE_SHORT}}        - Short date (MM/DD/YY)
+ *   {{TIME_SHORT}}        - Short time (HH:MM)
+ *   {{YEAR}}              - Current year (YYYY)
+ *   {{MONTH}}             - Current month (01-12)
+ *   {{DAY}}               - Current day (01-31)
+ *   {{WEEKDAY}}           - Day of week (Monday, Tuesday, etc.)
+ *
+ * Git Variables (if available):
+ *   {{GIT_BRANCH}}        - Current git branch name (requires git repo)
+ *   {{IS_GIT_REPO}}       - "true" or "false"
+ *
+ * Deep Link Variables:
+ *   {{AGENT_DEEP_LINK}}   - maestro:// deep link to this agent
+ *   {{TAB_DEEP_LINK}}     - maestro:// deep link to this agent + active tab
+ *   {{GROUP_DEEP_LINK}}   - maestro:// deep link to this agent's group (if grouped)
+ *
+ * Context Variables:
+ *   {{CONTEXT_USAGE}}     - Current context window usage percentage
+ *
+ * Maestro Variables:
+ *   {{MAESTRO_CLI_PATH}}  - Platform-appropriate path to maestro-cli
+ *
+ * Cue Variables (Cue automation only):
+ *   {{CUE_EVENT_TYPE}}      - Cue event type (app.startup, time.heartbeat, time.scheduled, file.changed, agent.completed, github.*, task.pending, cli.trigger, webhook.received)
+ *   {{CUE_EVENT_TIMESTAMP}} - Cue event timestamp
+ *   {{CUE_TRIGGER_NAME}}   - Cue trigger/subscription name
+ *   {{CUE_RUN_ID}}         - Cue run UUID
+ *   {{CUE_FILE_PATH}}      - Changed file path (file.changed events)
+ *   {{CUE_FILE_NAME}}      - Changed file name
+ *   {{CUE_FILE_DIR}}       - Changed file directory
+ *   {{CUE_FILE_EXT}}       - Changed file extension
+ *   {{CUE_FILE_CHANGE_TYPE}} - Change type: add, change, or unlink (file.changed events)
+ *   {{CUE_SOURCE_SESSION}} - Source session name (agent.completed events)
+ *   {{CUE_SOURCE_OUTPUT}}  - Source session output (agent.completed events)
+ *   {{CUE_SOURCE_STATUS}}  - Source run status: completed, failed, timeout (agent.completed events)
+ *   {{CUE_SOURCE_EXIT_CODE}} - Source process exit code (agent.completed events)
+ *   {{CUE_SOURCE_DURATION}} - Source run duration in ms (agent.completed events)
+ *   {{CUE_SOURCE_TRIGGERED_BY}} - Subscription that triggered the source (agent.completed events)
+ *
+ *   {{CUE_TASK_FILE}}        - File path with pending tasks (task.pending events)
+ *   {{CUE_TASK_FILE_NAME}}   - File name with pending tasks (task.pending events)
+ *   {{CUE_TASK_FILE_DIR}}    - Directory of file with pending tasks (task.pending events)
+ *   {{CUE_TASK_COUNT}}       - Number of pending tasks found (task.pending events)
+ *   {{CUE_TASK_LIST}}        - Formatted list of pending tasks (task.pending events)
+ *   {{CUE_TASK_CONTENT}}     - Full file content, truncated to 10K chars (task.pending events)
+ *
+ *   {{CUE_GH_TYPE}}         - GitHub item type: "pull_request" or "issue" (github.* events)
+ *   {{CUE_GH_NUMBER}}       - PR/issue number (github.* events)
+ *   {{CUE_GH_TITLE}}        - PR/issue title (github.* events)
+ *   {{CUE_GH_AUTHOR}}       - PR/issue author login (github.* events)
+ *   {{CUE_GH_URL}}          - PR/issue HTML URL (github.* events)
+ *   {{CUE_GH_BODY}}         - PR/issue body text, truncated (github.* events)
+ *   {{CUE_GH_LABELS}}       - Comma-separated labels (github.* events)
+ *   {{CUE_GH_STATE}}        - State: "open" or "closed" (github.* events)
+ *   {{CUE_GH_REPO}}         - GitHub repo (owner/repo) (github.* events)
+ *   {{CUE_GH_BRANCH}}       - Head branch (github.pull_request events)
+ *   {{CUE_GH_BASE_BRANCH}}  - Base branch (github.pull_request events)
+ *   {{CUE_GH_ASSIGNEES}}    - Comma-separated assignees (github.issue events)
+ *
+ *   {{CUE_CLI_PROMPT}}      - Prompt text passed via --prompt flag (cli.trigger events)
+ *   {{CUE_SOURCE_AGENT_ID}} - Source agent ID passed via --source-agent-id (cli.trigger events)
+ *   {{CUE_FROM_AGENT}}      - Triggering upstream agent ID or session ID - populated from sourceSessionId (agent.completed) or sourceAgentId (cli.trigger)
+ *
+ *   {{CUE_FIRE_AT}}         - Originally-scheduled fire timestamp (ISO-8601 with timezone) for time.once events
+ *
+ *   {{CUE_WEBHOOK_BODY}}        - Webhook payload, pretty-printed JSON (webhook.received events)
+ *   {{CUE_WEBHOOK_EVENT}}       - Vendor event name, e.g. "pull_request" (webhook.received events)
+ *   {{CUE_WEBHOOK_PATH}}        - Path segment the delivery arrived on (webhook.received events)
+ *   {{CUE_WEBHOOK_DELIVERY_ID}} - Vendor delivery id (webhook.received events)
+ *   {{CUE_WEBHOOK_HEADERS}}     - Request headers as key: value lines, secrets redacted (webhook.received events)
+ */
+/**
+ * Detect the current platform in both Node.js (main process / CLI) and
+ * renderer (browser) contexts.  The renderer has no `process` global -
+ * platform is exposed via the preload bridge at `window.maestro.platform`.
+ */
+function getCurrentPlatform() {
+    // Renderer FIRST: the real OS platform arrives via the preload bridge. This
+    // must win over `process.platform`, because the renderer's `process` polyfill
+    // (process-shim.js) reports platform `'browser'`, which would otherwise mask
+    // the real OS and send agents a wrong (Linux) maestro-cli path on Windows/mac.
+    if (typeof globalThis !== 'undefined' && globalThis.maestro?.platform) {
+        return globalThis.maestro.platform;
+    }
+    // Node (main process / CLI): the genuine process.platform. Guard against the
+    // shim's 'browser' value in case this ever runs in a polyfilled context.
+    if (typeof process !== 'undefined' &&
+        process.platform &&
+        process.platform !== 'browser') {
+        return process.platform;
+    }
+    return 'linux'; // safe fallback
+}
+/**
+ * Returns the platform-appropriate command to run maestro-cli.
+ * The CLI is bundled as a JS file inside the Maestro application package,
+ * so the returned value includes the `node` invocation with the full path.
+ */
+function getMaestroCLIPath() {
+    // Prefer the real, on-disk path the main process resolved and handed to the
+    // renderer via preload (`window.maestro.maestroCliPath`). This is correct in
+    // both dev (`dist/cli/maestro-cli.js`) and packaged builds, so it beats the
+    // platform-default guesses below. Absent in pure Node contexts (CLI), which
+    // fall through to the platform default.
+    const resolved = typeof globalThis !== 'undefined' ? globalThis.maestro?.maestroCliPath : undefined;
+    if (typeof resolved === 'string' && resolved) {
+        return `node "${resolved}"`;
+    }
+    const platform = getCurrentPlatform();
+    switch (platform) {
+        case 'darwin':
+            return 'node "/Applications/Maestro.app/Contents/Resources/maestro-cli.js"';
+        case 'win32': {
+            const programFiles = (typeof process !== 'undefined' && process.env?.ProgramFiles) || 'C:\\Program Files';
+            return `node "${programFiles}\\Maestro\\resources\\maestro-cli.js"`;
+        }
+        default:
+            // Linux (deb/rpm installs to /opt)
+            return 'node "/opt/Maestro/resources/maestro-cli.js"';
+    }
+}
+// List of all available template variables for documentation (alphabetically sorted)
+// Variables marked as autoRunOnly are only shown in Auto Run contexts, not in AI Commands settings
+// Variables marked as cueOnly are only shown in Cue automation contexts
+exports.TEMPLATE_VARIABLES = [
+    {
+        variable: '{{ADDITIONAL_DIRECTORIES}}',
+        description: 'Extra granted directories with read/write access (empty when none)',
+    },
+    { variable: '{{AGENT_DEEP_LINK}}', description: 'Deep link to this agent (maestro://)' },
+    { variable: '{{AGENT_GROUP}}', description: 'Agent group name' },
+    { variable: '{{AGENT_ID}}', description: 'Agent UUID (for CLI targeting)' },
+    { variable: '{{CONDUCTOR_PROFILE}}', description: "Conductor's About Me profile" },
+    { variable: '{{AGENT_HISTORY_PATH}}', description: 'History file path (task recall)' },
+    { variable: '{{AGENT_NAME}}', description: 'Agent name' },
+    { variable: '{{AGENT_PATH}}', description: 'Agent home directory path' },
+    { variable: '{{AGENT_SESSION_ID}}', description: 'Agent session ID' },
+    { variable: '{{AUTORUN_FOLDER}}', description: 'Auto Run folder path', autoRunOnly: true },
+    {
+        variable: '{{WORKTREE_BASE_PATH}}',
+        description: 'Directory where git worktrees are created (empty when not configured)',
+    },
+    { variable: '{{TAB_ID}}', description: "This conversation's tab ID (for CLI targeting)" },
+    { variable: '{{TAB_NAME}}', description: 'Custom tab name' },
+    { variable: '{{CONTEXT_USAGE}}', description: 'Context usage %' },
+    {
+        variable: '{{CUE_CLI_PROMPT}}',
+        description: 'CLI prompt override (cli.trigger events)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_SOURCE_AGENT_ID}}',
+        description: 'Source agent ID passed via --source-agent-id (cli.trigger events)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_FROM_AGENT}}',
+        description: 'Upstream agent/session ID - populated from sourceSessionId (agent.completed) or sourceAgentId (cli.trigger)',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_EVENT_TIMESTAMP}}', description: 'Cue event timestamp', cueOnly: true },
+    { variable: '{{CUE_EVENT_TYPE}}', description: 'Cue event type', cueOnly: true },
+    {
+        variable: '{{CUE_GH_ASSIGNEES}}',
+        description: 'Issue assignees (comma-separated)',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_GH_AUTHOR}}', description: 'PR/issue author login', cueOnly: true },
+    { variable: '{{CUE_GH_BASE_BRANCH}}', description: 'PR base branch', cueOnly: true },
+    { variable: '{{CUE_GH_BODY}}', description: 'PR/issue body (truncated)', cueOnly: true },
+    { variable: '{{CUE_GH_BRANCH}}', description: 'PR head branch', cueOnly: true },
+    {
+        variable: '{{CUE_GH_IS_RETRIGGER}}',
+        description: '"true" if this fire is a re-trigger (vs. initial discovery)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_GH_LABEL}}',
+        description: 'The label that was just added (github.label)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_GH_LABEL_ACTOR}}',
+        description: 'Who added the label (github.label)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_GH_LABELED_AT}}',
+        description: 'When the label was added (github.label)',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_GH_LABELS}}', description: 'Labels (comma-separated)', cueOnly: true },
+    { variable: '{{CUE_GH_MERGED_AT}}', description: 'PR merge timestamp', cueOnly: true },
+    {
+        variable: '{{CUE_GH_RETRIGGER_COUNT}}',
+        description: 'Re-trigger fire count for this PR/issue (1-based; 0 on initial)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_NEW_COMMENTS}}',
+        description: 'Comments posted since the previous fire (github.* events with retrigger_on_comments)',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_GH_NUMBER}}', description: 'PR/issue number', cueOnly: true },
+    { variable: '{{CUE_GH_REPO}}', description: 'GitHub repo (owner/repo)', cueOnly: true },
+    { variable: '{{CUE_GH_STATE}}', description: 'PR/issue state', cueOnly: true },
+    { variable: '{{CUE_GH_TITLE}}', description: 'PR/issue title', cueOnly: true },
+    { variable: '{{CUE_GH_TYPE}}', description: 'Item type (pull_request/issue)', cueOnly: true },
+    { variable: '{{CUE_GH_URL}}', description: 'PR/issue HTML URL', cueOnly: true },
+    { variable: '{{CUE_TASK_CONTENT}}', description: 'Task file content (truncated)', cueOnly: true },
+    { variable: '{{CUE_TASK_COUNT}}', description: 'Number of pending tasks', cueOnly: true },
+    { variable: '{{CUE_TASK_FILE}}', description: 'File path with pending tasks', cueOnly: true },
+    {
+        variable: '{{CUE_TASK_FILE_DIR}}',
+        description: 'Directory of task file',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_TASK_FILE_NAME}}',
+        description: 'Name of file with pending tasks',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_TASK_LIST}}', description: 'Formatted list of pending tasks', cueOnly: true },
+    {
+        variable: '{{CUE_FILE_CHANGE_TYPE}}',
+        description: 'Change type (add/change/unlink)',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_FILE_DIR}}', description: 'Changed file directory', cueOnly: true },
+    { variable: '{{CUE_FILE_EXT}}', description: 'Changed file extension', cueOnly: true },
+    { variable: '{{CUE_FILE_NAME}}', description: 'Changed file name', cueOnly: true },
+    { variable: '{{CUE_FILE_PATH}}', description: 'Changed file path', cueOnly: true },
+    {
+        variable: '{{CUE_FIRE_AT}}',
+        description: 'Originally-scheduled fire timestamp (time.once events)',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_RUN_ID}}', description: 'Cue run UUID', cueOnly: true },
+    {
+        variable: '{{CUE_SOURCE_DURATION}}',
+        description: 'Source run duration (ms)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_SOURCE_EXIT_CODE}}',
+        description: 'Source process exit code',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_SOURCE_OUTPUT}}', description: 'Source session output', cueOnly: true },
+    { variable: '{{CUE_SOURCE_SESSION}}', description: 'Source session name', cueOnly: true },
+    {
+        variable: '{{CUE_SOURCE_STATUS}}',
+        description: 'Source run status (completed/failed/timeout)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_SOURCE_TRIGGERED_BY}}',
+        description: 'Subscription that triggered the source',
+        cueOnly: true,
+    },
+    { variable: '{{CUE_TRIGGER_NAME}}', description: 'Cue trigger name', cueOnly: true },
+    {
+        variable: '{{CUE_WEBHOOK_BODY}}',
+        description: 'Webhook payload, pretty-printed JSON (webhook.received events)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_WEBHOOK_DELIVERY_ID}}',
+        description: 'Webhook delivery id (webhook.received events)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_WEBHOOK_EVENT}}',
+        description: 'Vendor event name, e.g. "pull_request" (webhook.received events)',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_WEBHOOK_HEADERS}}',
+        description: 'Request headers as key: value lines, secrets redacted',
+        cueOnly: true,
+    },
+    {
+        variable: '{{CUE_WEBHOOK_PATH}}',
+        description: 'Path segment the delivery arrived on (webhook.received events)',
+        cueOnly: true,
+    },
+    { variable: '{{CWD}}', description: 'Working directory' },
+    { variable: '{{DATE}}', description: 'Date (YYYY-MM-DD)' },
+    { variable: '{{DATETIME}}', description: 'Full datetime' },
+    { variable: '{{DATE_SHORT}}', description: 'Date (MM/DD/YY)' },
+    { variable: '{{DAY}}', description: 'Day of month (01-31)' },
+    { variable: '{{DOCUMENT_NAME}}', description: 'Current document name', autoRunOnly: true },
+    { variable: '{{DOCUMENT_PATH}}', description: 'Current document path', autoRunOnly: true },
+    { variable: '{{GIT_BRANCH}}', description: 'Git branch name' },
+    {
+        variable: '{{GOAL}}',
+        description: 'Goal-Driven Auto Run objective',
+        autoRunOnly: true,
+    },
+    {
+        variable: '{{GOAL_EXIT_CRITERIA}}',
+        description: 'Goal-Driven Auto Run exit criteria',
+        autoRunOnly: true,
+    },
+    {
+        variable: '{{PREDECESSOR_HANDOFF}}',
+        description: "Goal-Driven Auto Run: previous iteration's handoff note (empty on the first)",
+        autoRunOnly: true,
+    },
+    { variable: '{{GROUP_DEEP_LINK}}', description: 'Deep link to agent group (maestro://)' },
+    { variable: '{{IS_GIT_REPO}}', description: 'Is git repo (true/false)' },
+    { variable: '{{MAESTRO_CLI_PATH}}', description: 'Path to maestro-cli' },
+    {
+        variable: '{{LOOP_NUMBER}}',
+        description: 'Loop iteration (00001, 00002...)',
+        autoRunOnly: true,
+    },
+    {
+        variable: '{{LOOP_NUMBER_HUMAN}}',
+        description: 'Loop iteration, unpadded (1, 2, 3...)',
+        autoRunOnly: true,
+    },
+    { variable: '{{MONTH}}', description: 'Month (01-12)' },
+    { variable: '{{TAB_DEEP_LINK}}', description: 'Deep link to agent + active tab (maestro://)' },
+    { variable: '{{TIME}}', description: 'Time (HH:MM:SS)' },
+    { variable: '{{TIMESTAMP}}', description: 'Unix timestamp (ms)' },
+    { variable: '{{TIME_SHORT}}', description: 'Time (HH:MM)' },
+    { variable: '{{TOOL_TYPE}}', description: 'Agent type' },
+    { variable: '{{WEEKDAY}}', description: 'Day of week (Monday, etc.)' },
+    { variable: '{{YEAR}}', description: 'Current year' },
+];
+// Filtered list excluding Auto Run-only variables (for AI Commands panel)
+exports.TEMPLATE_VARIABLES_GENERAL = exports.TEMPLATE_VARIABLES.filter((v) => !v.autoRunOnly && !v.cueOnly);
+/**
+ * Substitute template variables in a string with actual values
+ */
+function substituteTemplateVariables(template, context) {
+    const { session, gitBranch, groupName, groupId, activeTabId, autoRunFolder, loopNumber, documentName, documentPath, goal, goalExitCriteria, predecessorHandoff, historyFilePath, conductorProfile, } = context;
+    const now = new Date();
+    // Build replacements map
+    const replacements = {
+        // Conductor variables (the Maestro user)
+        CONDUCTOR_PROFILE: conductorProfile || '',
+        // Agent variables
+        AGENT_ID: session.id,
+        AGENT_NAME: session.name,
+        AGENT_PATH: session.fullPath || session.projectRoot || session.cwd,
+        AGENT_GROUP: groupName || '',
+        AGENT_SESSION_ID: session.agentSessionId || '',
+        AGENT_HISTORY_PATH: historyFilePath || '',
+        // The AI tab this spawn belongs to. Empty for headless spawns (CLI send,
+        // playbooks, Cue) that have no desktop tab of their own.
+        TAB_ID: activeTabId || '',
+        TAB_NAME: session.name,
+        TOOL_TYPE: session.toolType,
+        // Path variables
+        CWD: session.cwd,
+        // Renders the whole "## Additional Directories" section, or '' when the
+        // agent has no grants - an empty heading reads like a failed load.
+        ADDITIONAL_DIRECTORIES: (0, additionalDirectories_1.formatAdditionalDirectoriesForPrompt)(session.additionalDirectories),
+        AUTORUN_FOLDER: autoRunFolder ||
+            session.autoRunFolderPath ||
+            `${session.fullPath || session.projectRoot || session.cwd}/.maestro/playbooks`,
+        // Deliberately NOT defaulted: the desktop falls back to `<parent>/worktrees`
+        // only inside its own create flow. An agent told a guessed path would
+        // `git worktree add` there by hand, and that worktree is exactly the kind
+        // the app never learns about. Empty means "use create-worktree".
+        WORKTREE_BASE_PATH: session.worktreeConfig?.basePath || '',
+        // Aliases (not documented in TEMPLATE_VARIABLES but still supported for internal use and backwards compatibility)
+        SESSION_ID: session.id,
+        SESSION_NAME: session.name, // Alias for TAB_NAME
+        PROJECT_PATH: session.fullPath || session.projectRoot || session.cwd,
+        PROJECT_NAME: (session.fullPath || session.projectRoot || session.cwd)
+            .split(/[/\\]/)
+            .filter(Boolean)
+            .pop() || '',
+        // Document variables (for Auto Run)
+        DOCUMENT_NAME: documentName || '',
+        DOCUMENT_PATH: documentPath || '',
+        // Goal-Driven Auto Run variables
+        GOAL: goal || '',
+        GOAL_EXIT_CRITERIA: goalExitCriteria || '',
+        // Pre-formatted handoff from the prior iteration; empty when there is none.
+        PREDECESSOR_HANDOFF: predecessorHandoff || '',
+        // Loop tracking (1-indexed, defaults to 1 if not in loop mode, 5-digit padded)
+        LOOP_NUMBER: String(loopNumber ?? 1).padStart(5, '0'),
+        // Same iteration counter without zero-padding, for human-readable display
+        // (e.g. the Goal-Driven prompt's "Iteration: 3").
+        LOOP_NUMBER_HUMAN: String(loopNumber ?? 1),
+        // Date/Time variables
+        DATE: now.toISOString().split('T')[0],
+        TIME: now.toTimeString().split(' ')[0],
+        DATETIME: `${now.toISOString().split('T')[0]} ${now.toTimeString().split(' ')[0]}`,
+        TIMESTAMP: String(now.getTime()),
+        DATE_SHORT: `${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}/${String(now.getFullYear()).slice(-2)}`,
+        TIME_SHORT: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+        YEAR: String(now.getFullYear()),
+        MONTH: String(now.getMonth() + 1).padStart(2, '0'),
+        DAY: String(now.getDate()).padStart(2, '0'),
+        WEEKDAY: now.toLocaleDateString('en-US', { weekday: 'long' }),
+        // Git variables
+        GIT_BRANCH: gitBranch || '',
+        IS_GIT_REPO: String(session.isGitRepo ?? false),
+        // Deep link variables
+        AGENT_DEEP_LINK: (0, deep_link_urls_1.buildSessionDeepLink)(session.id),
+        TAB_DEEP_LINK: (0, deep_link_urls_1.buildSessionDeepLink)(session.id, activeTabId),
+        GROUP_DEEP_LINK: groupId ? (0, deep_link_urls_1.buildGroupDeepLink)(groupId) : '',
+        // Context variables
+        CONTEXT_USAGE: String(session.contextUsage || 0),
+        // Maestro variables
+        MAESTRO_CLI_PATH: getMaestroCLIPath(),
+        // Cue variables
+        CUE_EVENT_TYPE: context.cue?.eventType || '',
+        CUE_EVENT_TIMESTAMP: context.cue?.eventTimestamp || '',
+        CUE_TRIGGER_NAME: context.cue?.triggerName || '',
+        CUE_RUN_ID: context.cue?.runId || '',
+        CUE_FILE_PATH: context.cue?.filePath || '',
+        CUE_FILE_NAME: context.cue?.fileName || '',
+        CUE_FILE_DIR: context.cue?.fileDir || '',
+        CUE_FILE_EXT: context.cue?.fileExt || '',
+        CUE_FILE_CHANGE_TYPE: context.cue?.fileChangeType || '',
+        CUE_SOURCE_SESSION: context.cue?.sourceSession || '',
+        CUE_SOURCE_OUTPUT: context.cue?.sourceOutput || '',
+        CUE_SOURCE_STATUS: context.cue?.sourceStatus || '',
+        CUE_SOURCE_EXIT_CODE: context.cue?.sourceExitCode || '',
+        CUE_SOURCE_DURATION: context.cue?.sourceDuration || '',
+        CUE_SOURCE_TRIGGERED_BY: context.cue?.sourceTriggeredBy || '',
+        // Cue task variables
+        CUE_TASK_FILE: context.cue?.taskFile || '',
+        CUE_TASK_FILE_NAME: context.cue?.taskFileName || '',
+        CUE_TASK_FILE_DIR: context.cue?.taskFileDir || '',
+        CUE_TASK_COUNT: context.cue?.taskCount || '',
+        CUE_TASK_LIST: context.cue?.taskList || '',
+        CUE_TASK_CONTENT: context.cue?.taskContent || '',
+        // Cue GitHub variables
+        CUE_GH_TYPE: context.cue?.ghType || '',
+        CUE_GH_NUMBER: context.cue?.ghNumber || '',
+        CUE_GH_TITLE: context.cue?.ghTitle || '',
+        CUE_GH_AUTHOR: context.cue?.ghAuthor || '',
+        CUE_GH_URL: context.cue?.ghUrl || '',
+        CUE_GH_BODY: context.cue?.ghBody || '',
+        CUE_GH_LABELS: context.cue?.ghLabels || '',
+        CUE_GH_STATE: context.cue?.ghState || '',
+        CUE_GH_REPO: context.cue?.ghRepo || '',
+        CUE_GH_BRANCH: context.cue?.ghBranch || '',
+        CUE_GH_BASE_BRANCH: context.cue?.ghBaseBranch || '',
+        CUE_GH_ASSIGNEES: context.cue?.ghAssignees || '',
+        CUE_GH_MERGED_AT: context.cue?.ghMergedAt || '',
+        CUE_GH_LABEL: context.cue?.ghLabel || '',
+        CUE_GH_LABEL_ACTOR: context.cue?.ghLabelActor || '',
+        CUE_GH_LABELED_AT: context.cue?.ghLabeledAt || '',
+        CUE_NEW_COMMENTS: context.cue?.ghNewComments || '',
+        CUE_GH_IS_RETRIGGER: context.cue?.ghIsRetrigger || '',
+        CUE_GH_RETRIGGER_COUNT: context.cue?.ghRetriggerCount || '',
+        CUE_CLI_PROMPT: context.cue?.cliPrompt || '',
+        CUE_SOURCE_AGENT_ID: context.cue?.sourceAgentId || '',
+        CUE_FROM_AGENT: context.cue?.fromAgent || '',
+        // Cue time.once variables
+        CUE_FIRE_AT: context.cue?.fireAt || '',
+        // Cue webhook.received variables
+        CUE_WEBHOOK_PATH: context.cue?.webhookPath || '',
+        CUE_WEBHOOK_EVENT: context.cue?.webhookEvent || '',
+        CUE_WEBHOOK_DELIVERY_ID: context.cue?.webhookDeliveryId || '',
+        CUE_WEBHOOK_BODY: context.cue?.webhookBody || '',
+        CUE_WEBHOOK_HEADERS: context.cue?.webhookHeaders || '',
+    };
+    // Add dynamic per-source output variables from the Cue context.
+    // The context builder populates `output_<NAME>` and `forwarded_<NAME>`
+    // keys from the event payload's perSourceOutputs / forwardedOutputs maps.
+    // We expose them as {{CUE_OUTPUT_<NAME>}} and {{CUE_FORWARDED_<NAME>}}.
+    if (context.cue) {
+        for (const [key, value] of Object.entries(context.cue)) {
+            if (key.startsWith('output_') && typeof value === 'string') {
+                replacements[`CUE_${key.toUpperCase()}`] = value;
+            }
+            else if (key.startsWith('forwarded_') && typeof value === 'string') {
+                replacements[`CUE_${key.toUpperCase()}`] = value;
+            }
+        }
+    }
+    // Perform case-insensitive replacement
+    let result = template;
+    for (const [key, value] of Object.entries(replacements)) {
+        // Match {{KEY}} with case insensitivity. The replacement goes through a
+        // function so `$&`/`$1` sequences inside a value (a directory path, a
+        // Cue output blob) are inserted literally instead of being read as
+        // replacement patterns.
+        const regex = new RegExp(`\\{\\{${key}\\}\\}`, 'gi');
+        result = result.replace(regex, () => value);
+    }
+    return result;
+}

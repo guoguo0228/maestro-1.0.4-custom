@@ -1,0 +1,14 @@
+{
+  "name": "maestro-solidworks-setup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SolidWorks auto-detect + configure backend for Maestro 1.0.4 (Phase 1 staging).",
+  "main": "lib/index.js",
+  "scripts": {
+    "test": "node --test test",
+    "test:integration": "node --test integration"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

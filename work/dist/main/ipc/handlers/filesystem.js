@@ -1,0 +1,996 @@
+"use strict";
+/**
+ * Filesystem IPC Handlers
+ *
+ * This module handles IPC calls for filesystem operations:
+ * - homeDir: Get user home directory
+ * - readDir: Read directory contents (local & SSH remote)
+ * - readFile: Read file contents with image base64 encoding (local & SSH remote)
+ * - stat: Get file/directory statistics (local & SSH remote)
+ * - directorySize: Calculate directory size recursively (local & SSH remote)
+ * - writeFile: Write content to file (local & SSH remote)
+ * - rename: Rename file/directory (local & SSH remote)
+ * - copyPath: Copy a file/directory into a destination (local only; drag-import)
+ * - delete: Delete file/directory (local & SSH remote)
+ * - deleteMany: Delete a batch of files/directories in one call (local & SSH remote)
+ * - countItems: Count files and folders recursively (local & SSH remote)
+ * - compressFolder: Zip a folder into its parent dir (local & SSH remote)
+ * - fetchImageAsBase64: Fetch image from URL and return as base64
+ *
+ * Extracted from main/index.ts to improve code organization.
+ */
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.registerFilesystemHandlers = registerFilesystemHandlers;
+const electron_1 = require("electron");
+const path_1 = __importDefault(require("path"));
+const os_1 = __importDefault(require("os"));
+const promises_1 = __importDefault(require("fs/promises"));
+const fs_1 = require("fs");
+const archiver_1 = __importDefault(require("archiver"));
+const logger_1 = require("../../utils/logger");
+const fetchWithTimeout_1 = require("../../utils/fetchWithTimeout");
+const globUtils_1 = require("../../../shared/globUtils");
+const mediaTypes_1 = require("../../../shared/mediaTypes");
+const preview_1 = require("../../../shared/parquet/preview");
+const gitUtils_1 = require("../../../shared/gitUtils");
+const media_stream_1 = require("../../media/media-stream");
+const remote_fs_1 = require("../../utils/remote-fs");
+const dirent_utils_1 = require("../../utils/dirent-utils");
+const file_tree_walk_1 = require("../../utils/file-tree-walk");
+const drag_out_icon_1 = require("../../utils/drag-out-icon");
+const stores_1 = require("../../stores");
+const sentry_1 = require("../../utils/sentry");
+const concurrency_1 = require("../../utils/concurrency");
+/**
+ * Recursively upload a local directory to a remote host over SSH.
+ *
+ * Creates `remoteDir` (mkdir -p), then walks the local tree, streaming each file
+ * to the remote via {@link writeFileRemote} (base64 over the SSH stdin channel,
+ * binary-safe) and re-creating subdirectories as it descends. Remote paths are
+ * always joined with POSIX `/` - never `path.join`, which would emit `\` on a
+ * Windows host and break the remote shell.
+ */
+async function uploadDirToRemote(localDir, remoteDir, sshConfig) {
+    const mk = await (0, remote_fs_1.mkdirRemote)(remoteDir, sshConfig, true);
+    if (!mk.success) {
+        throw new Error(mk.error || `Failed to create remote directory: ${remoteDir}`);
+    }
+    const entries = await promises_1.default.readdir(localDir, { withFileTypes: true });
+    for (const entry of entries) {
+        const localChild = path_1.default.join(localDir, entry.name);
+        const remoteChild = `${remoteDir}/${entry.name}`;
+        const resolved = await (0, dirent_utils_1.resolveDirentType)(entry, localChild);
+        if (resolved.isDirectory) {
+            await uploadDirToRemote(localChild, remoteChild, sshConfig);
+        }
+        else {
+            const bytes = await promises_1.default.readFile(localChild);
+            const res = await (0, remote_fs_1.writeFileRemote)(remoteChild, bytes, sshConfig);
+            if (!res.success) {
+                throw new Error(res.error || `Failed to upload file: ${localChild}`);
+            }
+        }
+    }
+}
+/**
+ * Upload a local file or directory to a remote host over SSH - the drag-and-drop
+ * import path when the file panel is showing a remote (SSH) session. The dropped
+ * source always lives on the local machine; the destination is on the remote.
+ *
+ * `overwrite` mirrors the local `fs.cp` semantics the renderer already decided
+ * via the move-conflict modal: when true any existing remote target is removed
+ * first (file or directory, wholesale); when false an existing target is a hard
+ * error so the caller surfaces the conflict instead of silently clobbering.
+ */
+async function uploadLocalPathToRemote(localSource, remoteDest, sshConfig, overwrite) {
+    const stat = await promises_1.default.stat(localSource);
+    if (overwrite) {
+        const del = await (0, remote_fs_1.deleteRemote)(remoteDest, sshConfig, true);
+        if (!del.success) {
+            throw new Error(del.error || `Failed to clear remote destination: ${remoteDest}`);
+        }
+    }
+    else {
+        const exists = await (0, remote_fs_1.existsRemote)(remoteDest, sshConfig);
+        if (exists.success && exists.data) {
+            throw new Error(`Destination already exists: ${remoteDest}`);
+        }
+    }
+    if (stat.isDirectory()) {
+        await uploadDirToRemote(localSource, remoteDest, sshConfig);
+    }
+    else {
+        const bytes = await promises_1.default.readFile(localSource);
+        const res = await (0, remote_fs_1.writeFileRemote)(remoteDest, bytes, sshConfig);
+        if (!res.success) {
+            throw new Error(res.error || `Failed to upload file: ${localSource}`);
+        }
+    }
+}
+/**
+ * Supported image file extensions for base64 encoding
+ */
+const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'svg', 'ico'];
+/**
+ * How long a settled `fs:directorySize` answer stays reusable.
+ *
+ * Deliberately short. This backs the Files panel footer ("N files, M folders,
+ * 1.2 GB"), so a stale value is invisible for a moment and correct again on the
+ * next refresh - whereas recomputing it for every caller in a refresh cycle
+ * costs a full recursive stat of the working directory each time. The window
+ * only has to outlive one burst of callers, not act as a real cache.
+ */
+const DIRECTORY_SIZE_CACHE_MS = 2000;
+/**
+ * Request budget for fs:fetchImageAsBase64. The renderer blocks a preview on
+ * this, and the SSRF guard above only vets the host: a permitted host that
+ * accepts the connection and then stalls would hang the handler forever.
+ */
+const IMAGE_FETCH_TIMEOUT_MS = 15000;
+/**
+ * Check if a hostname resolves to a private/internal network address.
+ * Blocks SSRF attacks targeting localhost, private RFC1918 ranges,
+ * link-local addresses, and cloud metadata endpoints.
+ */
+function isPrivateHostname(hostname) {
+    // Localhost variants
+    if (hostname === 'localhost' ||
+        hostname === '127.0.0.1' ||
+        hostname === '[::1]' ||
+        hostname === '::1' ||
+        hostname === '0.0.0.0' ||
+        hostname.endsWith('.localhost')) {
+        return true;
+    }
+    // Cloud metadata endpoints
+    if (hostname === '169.254.169.254' || hostname === 'metadata.google.internal') {
+        return true;
+    }
+    // IPv4 private/reserved ranges
+    const ipv4Match = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+        const [, a, b] = ipv4Match.map(Number);
+        if (a === 10 || // 10.0.0.0/8
+            a === 127 || // 127.0.0.0/8
+            (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12
+            (a === 192 && b === 168) || // 192.168.0.0/16
+            (a === 169 && b === 254) || // 169.254.0.0/16 (link-local)
+            a === 0 // 0.0.0.0/8
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+/**
+ * Register all filesystem-related IPC handlers.
+ */
+/**
+ * Pick a free `.zip` path for `basePath` (an extension-less path).
+ *
+ * Tries `<base>.zip` first, then `<base>-1.zip`, `<base>-2.zip`, ... until the
+ * probe reports a free name. `exists` is injected so the same walk serves both
+ * the local disk and an SSH remote.
+ */
+async function resolveUniqueZipPath(basePath, exists) {
+    let candidate = `${basePath}.zip`;
+    let suffix = 0;
+    // Bounded so a filesystem that reports every name as taken (a permission
+    // error surfacing as "exists", say) cannot spin forever.
+    while (await exists(candidate)) {
+        suffix++;
+        if (suffix > 9999) {
+            throw new Error(`Could not find an unused archive name for ${basePath}.zip`);
+        }
+        candidate = `${basePath}-${suffix}.zip`;
+    }
+    return candidate;
+}
+/**
+ * Delete one local file or directory.
+ *
+ * Shared by `fs:delete` and `fs:deleteMany` so the two cannot drift on what
+ * "delete" means. The `stat` is what decides between `rm` and `unlink`, and it
+ * stays here rather than being folded into an unconditional `fs.rm(..., {
+ * recursive })`: with `recursive: false` an explicit stat is what lets a
+ * directory fail as a directory instead of surfacing as a bare `ERR_FS_EISDIR`.
+ */
+async function deleteLocalPath(targetPath, recursive) {
+    const stat = await promises_1.default.stat(targetPath);
+    if (stat.isDirectory()) {
+        await promises_1.default.rm(targetPath, { recursive, force: true });
+    }
+    else {
+        await promises_1.default.unlink(targetPath);
+    }
+}
+function registerFilesystemHandlers() {
+    // Get user home directory
+    electron_1.ipcMain.handle('fs:homeDir', () => {
+        return os_1.default.homedir();
+    });
+    // Read directory contents (supports SSH remote)
+    electron_1.ipcMain.handle('fs:readDir', async (_, dirPath, sshRemoteId) => {
+        // SSH remote: dispatch to remote fs operations
+        if (sshRemoteId) {
+            const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+            if (!sshConfig) {
+                throw new Error(`SSH remote not found: ${sshRemoteId}`);
+            }
+            const result = await (0, remote_fs_1.readDirRemote)(dirPath, sshConfig);
+            if (!result.success) {
+                throw new Error(result.error || 'Failed to read remote directory');
+            }
+            // Map remote entries to match local format.
+            // For symlinks, resolve target type via remote stat so directory/file links remain visible.
+            // Include full path for recursive directory scanning (e.g., document graph).
+            return await Promise.all(result.data.map(async (entry) => {
+                const fullPath = dirPath.endsWith('/')
+                    ? `${dirPath}${entry.name}`
+                    : `${dirPath}/${entry.name}`;
+                let isDirectory = entry.isDirectory;
+                let isFile = !entry.isDirectory && !entry.isSymlink;
+                if (entry.isSymlink) {
+                    const statResult = await (0, remote_fs_1.statRemote)(fullPath, sshConfig);
+                    if (statResult.success && statResult.data) {
+                        isDirectory = statResult.data.isDirectory;
+                        isFile = !statResult.data.isDirectory;
+                    }
+                    else {
+                        // Broken symlink or inaccessible target: keep entry visible as symlink
+                        isDirectory = false;
+                        isFile = false;
+                    }
+                }
+                return {
+                    name: entry.name.normalize('NFC'),
+                    isDirectory,
+                    isFile,
+                    ...(entry.isSymlink ? { isSymlink: true } : {}),
+                    // Preserve raw filesystem name in path for correct remote operations
+                    path: fullPath,
+                };
+            }));
+        }
+        // Local: use standard fs operations
+        const entries = await promises_1.default.readdir(dirPath, { withFileTypes: true });
+        // Convert Dirent objects to plain objects for IPC serialization.
+        // Resolve symlinks via resolveDirentType so linked directories/files are not dropped.
+        // Broken symlinks are shown as files so they still appear in the browser.
+        // Include full path for recursive directory scanning (e.g., document graph).
+        return Promise.all(entries.map(async (entry) => {
+            const fullPath = path_1.default.join(dirPath, entry.name);
+            const resolved = await (0, dirent_utils_1.resolveDirentType)(entry, fullPath);
+            const isSymlink = entry.isSymbolicLink?.() === true;
+            return {
+                name: entry.name.normalize('NFC'),
+                isDirectory: resolved.isDirectory,
+                isFile: resolved.isFile || resolved.isBrokenSymlink,
+                ...(isSymlink ? { isSymlink: true } : {}),
+                // Preserve raw filesystem name in path for correct local operations
+                path: fullPath,
+            };
+        }));
+    });
+    // Walk a local directory tree in one round-trip.
+    //
+    // The renderer's own recursive walk needs an `fs:readDir` round-trip per
+    // directory, so a large tree costs hundreds of them and each one waits its
+    // turn on a renderer main thread that may be busy rendering a streaming
+    // transcript. Doing the walk here keeps it at the ~100ms of real filesystem
+    // work it always was. SSH trees have their own batched loader.
+    electron_1.ipcMain.handle('fs:readDirTree', async (_, dirPath, options) => (0, file_tree_walk_1.walkLocalFileTree)(dirPath, options));
+    // In-flight cancellable remote reads keyed by renderer-supplied requestId.
+    // Lets the renderer SIGTERM the underlying ssh+cat when the user closes
+    // the file tab mid-load (e.g. they double-clicked a huge file by mistake).
+    const inflightReads = new Map();
+    // Read file contents (supports SSH remote, with image base64 encoding).
+    // requestId is optional; when present, the read is cancellable via fs:cancelReadFile.
+    electron_1.ipcMain.handle('fs:readFile', async (_, filePath, sshRemoteId, requestId) => {
+        try {
+            // Parquet is binary, columnar, and routinely larger than RAM.
+            // Reading it as text would corrupt it and blow up the IPC
+            // payload for a file the viewer only ever reads a window of, so
+            // hand back a marker and let the ParquetViewer query it through
+            // the `parquet:*` handlers instead. Applies to remote files too:
+            // the parquet reader fetches those into a local cache itself.
+            if ((0, preview_1.isParquetFile)(filePath)) {
+                return (0, preview_1.buildParquetPreviewMarker)(filePath);
+            }
+            // SSH remote: dispatch to remote fs operations
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                // Images must be read as base64 ON THE REMOTE: a `cat`-over-SSH read
+                // returns stdout decoded as text, which mangles binary bytes beyond
+                // local recovery (the old "binary images may have issues" path). The
+                // remote `base64` output is pure ASCII and survives the text channel.
+                const imgExt = filePath.split('.').pop()?.toLowerCase();
+                if (IMAGE_EXTENSIONS.includes(imgExt || '')) {
+                    const imgResult = await (0, remote_fs_1.readBinaryFileRemoteAsBase64)(filePath, sshConfig);
+                    if (!imgResult.success) {
+                        if (imgResult.error?.startsWith('File not found:')) {
+                            return null;
+                        }
+                        throw new Error(imgResult.error || 'Failed to read remote image');
+                    }
+                    return `data:${(0, gitUtils_1.getImageMimeType)(imgExt || '')};base64,${imgResult.data}`;
+                }
+                let result;
+                if (requestId) {
+                    const controller = new AbortController();
+                    inflightReads.set(requestId, controller);
+                    try {
+                        result = await (0, remote_fs_1.readFileRemoteAbortable)(filePath, sshConfig, controller.signal);
+                    }
+                    finally {
+                        inflightReads.delete(requestId);
+                    }
+                    if (controller.signal.aborted) {
+                        // Surface cancellation as null so the renderer can ignore
+                        // the result without it being a generic error.
+                        return null;
+                    }
+                }
+                else {
+                    result = await (0, remote_fs_1.readFileRemote)(filePath, sshConfig);
+                }
+                if (!result.success) {
+                    // Missing remote files mirror the local ENOENT path below: return
+                    // null instead of throwing so callers can handle absence cleanly
+                    // without surfacing an unhandled IPC rejection. (MAESTRO-MG/MF)
+                    if (result.error?.startsWith('File not found:')) {
+                        return null;
+                    }
+                    throw new Error(result.error || 'Failed to read remote file');
+                }
+                return result.data;
+            }
+            // Local: use standard fs operations
+            // Check if file is an image
+            const ext = filePath.split('.').pop()?.toLowerCase();
+            const isImage = IMAGE_EXTENSIONS.includes(ext || '');
+            if (isImage) {
+                // Read image as buffer and convert to base64 data URL
+                const buffer = await promises_1.default.readFile(filePath);
+                const base64 = buffer.toString('base64');
+                return `data:${(0, gitUtils_1.getImageMimeType)(ext || '')};base64,${base64}`;
+            }
+            else if ((0, mediaTypes_1.isMediaFile)(filePath)) {
+                // Audio/video never gets inlined the way images do - a long
+                // recording would blow up the IPC payload and pin the whole file
+                // in the renderer heap for as long as the tab is open. Hand back a
+                // stream URL instead; the <audio>/<video> element range-requests
+                // the bytes over the maestro-media:// protocol. Remote files fall
+                // through to the text read below and keep the existing binary
+                // download path - there is no SSH-backed range server.
+                //
+                // Stat first so a missing file returns null like every other read
+                // here. Minting the URL is pure string work, so without this a
+                // deleted file handed back a perfectly valid URL, the protocol
+                // 404'd, and the player blamed the codec for a file that was
+                // simply gone.
+                await promises_1.default.stat(filePath);
+                return (0, media_stream_1.buildLocalMediaStreamUrl)(filePath);
+            }
+            else {
+                // Read text files as UTF-8
+                const content = await promises_1.default.readFile(filePath, 'utf-8');
+                return content;
+            }
+        }
+        catch (error) {
+            // Return null for missing files instead of throwing.
+            // Prevents noisy Electron IPC error logging when callers
+            // expect files that may not exist (e.g., .gitignore).
+            if (error?.code === 'ENOENT') {
+                return null;
+            }
+            // EISDIR happens when a caller passes a directory path (e.g., user
+            // clicks an entry that resolved to a folder). Treat like ENOENT -
+            // return null so the renderer can handle the absence cleanly instead
+            // of surfacing an unhandled IPC rejection. Fixes MAESTRO-JP.
+            if (error?.code === 'EISDIR') {
+                return null;
+            }
+            throw new Error(`Failed to read file: ${error}`);
+        }
+    });
+    // Enumerate a remote directory tree in a single SSH round-trip.
+    // Replaces N-per-directory `ls` recursion with two batched `find` calls
+    // bundled into one SSH command. Used by the file explorer to load remote
+    // trees in 1-2 round-trips total instead of one per directory.
+    // SSH-only: local trees use direct fs recursion in the renderer.
+    electron_1.ipcMain.handle('fs:listTreeRemote', async (_, rootPath, sshRemoteId, options) => {
+        const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+        if (!sshConfig) {
+            throw new Error(`SSH remote not found: ${sshRemoteId}`);
+        }
+        const result = await (0, remote_fs_1.listTreeRemote)(rootPath, options, sshConfig);
+        if (!result.success) {
+            throw new Error(result.error || 'Failed to list remote tree');
+        }
+        // Normalize names to NFC to match the readDir handler's behavior
+        // (paths may contain composed/decomposed unicode on macOS remotes).
+        return {
+            directories: result.data.directories.map((p) => p.normalize('NFC')),
+            files: result.data.files.map((p) => p.normalize('NFC')),
+            truncated: result.data.truncated,
+        };
+    });
+    // Cancel an in-flight remote file read by requestId.
+    // Aborts the SSH child process so we don't waste bandwidth on a file the
+    // user already closed. No-op if the requestId is unknown (read may have
+    // completed or never started).
+    electron_1.ipcMain.handle('fs:cancelReadFile', (_, requestId) => {
+        const controller = inflightReads.get(requestId);
+        if (controller) {
+            controller.abort();
+        }
+    });
+    // Download a remote SSH file to the local disk. The remote bytes are read as
+    // base64 ON THE REMOTE (binary-safe over SSH's text channel) and decoded to
+    // raw bytes locally. SSH-only: there is no local fallback because a local file
+    // is already on disk and needs no download. When `localDestPath` is omitted the
+    // file lands in a temp dir (used by "Open in Default App" for remote binaries);
+    // pass an explicit path for the user-chosen "Download File" save location.
+    // Returns the absolute path the file was written to.
+    electron_1.ipcMain.handle('fs:downloadRemoteFile', async (_, remotePath, sshRemoteId, localDestPath) => {
+        const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+        if (!sshConfig) {
+            throw new Error(`SSH remote not found: ${sshRemoteId}`);
+        }
+        const result = await (0, remote_fs_1.readBinaryFileRemoteAsBase64)(remotePath, sshConfig);
+        if (!result.success) {
+            throw new Error(result.error || `Failed to download remote file: ${remotePath}`);
+        }
+        let destPath = localDestPath;
+        if (!destPath) {
+            const tempDir = path_1.default.join(os_1.default.tmpdir(), 'maestro-remote-downloads');
+            await promises_1.default.mkdir(tempDir, { recursive: true });
+            destPath = path_1.default.join(tempDir, path_1.default.basename(remotePath));
+        }
+        await promises_1.default.writeFile(destPath, Buffer.from(result.data ?? '', 'base64'));
+        return { success: true, path: destPath };
+    });
+    // Get file/directory statistics (supports SSH remote)
+    electron_1.ipcMain.handle('fs:stat', async (_, filePath, sshRemoteId) => {
+        try {
+            // SSH remote: dispatch to remote fs operations
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                const result = await (0, remote_fs_1.statRemote)(filePath, sshConfig);
+                if (!result.success) {
+                    // Missing remote paths return null instead of throwing (mirrors the
+                    // local ENOENT handling below and fs:readFile) so callers can handle
+                    // absence without an unhandled IPC rejection. (MAESTRO-MH/ME)
+                    if (result.error?.startsWith('Path not found:')) {
+                        return null;
+                    }
+                    throw new Error(result.error || 'Failed to get remote file stats');
+                }
+                // Map remote stat result to match local format
+                // Note: remote stat doesn't provide createdAt (birthtime), use mtime as fallback
+                const mtimeDate = new Date(result.data.mtime);
+                return {
+                    size: result.data.size,
+                    createdAt: mtimeDate.toISOString(), // Fallback: use mtime for createdAt
+                    modifiedAt: mtimeDate.toISOString(),
+                    isDirectory: result.data.isDirectory,
+                    isFile: !result.data.isDirectory,
+                };
+            }
+            // Local: use standard fs operations
+            const stats = await promises_1.default.stat(filePath);
+            return {
+                size: stats.size,
+                createdAt: stats.birthtime.toISOString(),
+                modifiedAt: stats.mtime.toISOString(),
+                isDirectory: stats.isDirectory(),
+                isFile: stats.isFile(),
+            };
+        }
+        catch (error) {
+            // Return null for missing files/paths instead of throwing, matching the
+            // fs:readFile handler's ENOENT contract. Callers stat phantom targets
+            // routinely (e.g. the Document Graph following unresolved [[wiki]] links),
+            // and a missing target is an expected, benign condition - not an error.
+            // ENOTDIR covers links that treat a file as a directory (e.g. `[[file.md/sub]]`).
+            // Mirrors fs:readFile so callers avoid an unhandled IPC rejection reaching
+            // Sentry. (MAESTRO-MH/ME)
+            if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+                return null;
+            }
+            throw new Error(`Failed to get file stats: ${error}`);
+        }
+    });
+    // In-flight and just-settled directory-size walks, keyed by request. Scoped to
+    // the registration rather than the module so a re-registration starts clean.
+    const directorySizeCache = new Map();
+    // Calculate total size of a directory recursively
+    // Respects the same ignore patterns as loadFileTree
+    electron_1.ipcMain.handle('fs:directorySize', async (_, dirPath, sshRemoteId, ignorePatterns, honorGitignore) => {
+        // SSH remote: dispatch to remote fs operations
+        if (sshRemoteId) {
+            const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+            if (!sshConfig) {
+                throw new Error(`SSH remote not found: ${sshRemoteId}`);
+            }
+            // Fetch size and counts in parallel for SSH remotes
+            const [sizeResult, countResult] = await Promise.all([
+                (0, remote_fs_1.directorySizeRemote)(dirPath, sshConfig),
+                (0, remote_fs_1.countItemsRemote)(dirPath, sshConfig),
+            ]);
+            if (!sizeResult.success) {
+                throw new Error(sizeResult.error || 'Failed to get remote directory size');
+            }
+            return {
+                totalSize: sizeResult.data,
+                fileCount: countResult.success ? countResult.data.fileCount : 0,
+                folderCount: countResult.success ? countResult.data.folderCount : 0,
+            };
+        }
+        // The Files panel asks for this from several places that all fire inside
+        // one refresh cycle (tree load, git refresh, auto-refresh tick), and the
+        // answer is a full recursive stat of the working directory - the single
+        // most expensive thing the main process does on a large repo. Collapse
+        // those into one walk: a request that arrives while a matching walk is
+        // still running joins it, and the settled answer is reused for a beat
+        // afterwards so the back-to-back callers do not each pay for it.
+        const cacheKey = `${dirPath}\u0000${honorGitignore ? 1 : 0}\u0000${(ignorePatterns ?? globUtils_1.LOCAL_IGNORE_DEFAULTS).join('\u0001')}`;
+        const cached = directorySizeCache.get(cacheKey);
+        if (cached && Date.now() - cached.startedAt < DIRECTORY_SIZE_CACHE_MS) {
+            return cached.result;
+        }
+        const pending = computeDirectorySize();
+        const now = Date.now();
+        // Prune while we are here so a long-lived session cannot accumulate one
+        // entry per directory the user ever opened.
+        for (const [key, entry] of directorySizeCache) {
+            if (now - entry.startedAt >= DIRECTORY_SIZE_CACHE_MS)
+                directorySizeCache.delete(key);
+        }
+        directorySizeCache.set(cacheKey, { startedAt: now, result: pending });
+        // A failed walk must not be cached: the next caller should retry, not
+        // inherit the rejection for the rest of the TTL.
+        pending.catch(() => directorySizeCache.delete(cacheKey));
+        return pending;
+        async function computeDirectorySize() {
+            // Build effective ignore patterns (same logic as loadFileTree)
+            let effectivePatterns = ignorePatterns ?? globUtils_1.LOCAL_IGNORE_DEFAULTS;
+            if (honorGitignore) {
+                try {
+                    const gitignorePath = path_1.default.join(dirPath, '.gitignore');
+                    const content = await promises_1.default.readFile(gitignorePath, 'utf-8');
+                    if (content) {
+                        effectivePatterns = [...effectivePatterns, ...(0, globUtils_1.parseGitignoreContent)(content)];
+                    }
+                }
+                catch {
+                    // .gitignore may not exist or be readable - not an error
+                }
+            }
+            // Local: use standard fs operations
+            let totalSize = 0;
+            let fileCount = 0;
+            let folderCount = 0;
+            const calculateSize = async (currentPath, depth = 0) => {
+                // Limit recursion depth to match file tree loading
+                if (depth >= 10)
+                    return;
+                try {
+                    const entries = await promises_1.default.readdir(currentPath, { withFileTypes: true });
+                    // Child paths by concatenation, not `path.join`. join() re-normalizes
+                    // the whole string every call, and a field trace attributed ~625ms of
+                    // main-process CPU in one 58-second window to this loop's joins alone.
+                    // `currentPath` is already a real path and a dirent name cannot
+                    // contain a separator, so the only thing join was fixing was the
+                    // trailing-separator seam - handled once per directory here.
+                    const childPrefix = currentPath.endsWith(path_1.default.sep)
+                        ? currentPath
+                        : currentPath + path_1.default.sep;
+                    // Files are stat'd as a batch AFTER the directory listing rather than
+                    // one-at-a-time inside it. Awaiting each stat in turn leaves libuv's
+                    // threadpool idle between calls, which is why the same trace showed
+                    // 1.5s of main-thread time sitting in `stat` for a single walk.
+                    const filePaths = [];
+                    for (const entry of entries) {
+                        if ((0, globUtils_1.shouldIgnore)(entry.name, effectivePatterns)) {
+                            continue;
+                        }
+                        if (entry.isDirectory()) {
+                            folderCount++;
+                            await calculateSize(childPrefix + entry.name, depth + 1);
+                        }
+                        else if (entry.isFile()) {
+                            fileCount++;
+                            filePaths.push(childPrefix + entry.name);
+                        }
+                    }
+                    const sizes = await Promise.all(filePaths.map((filePath) => 
+                    // A file we cannot stat (permissions, a race with a delete)
+                    // contributes nothing rather than failing the whole walk.
+                    promises_1.default.stat(filePath).then((stats) => stats.size, () => 0)));
+                    for (const size of sizes)
+                        totalSize += size;
+                }
+                catch {
+                    // Skip directories we can't read
+                }
+            };
+            await calculateSize(dirPath);
+            return {
+                totalSize,
+                fileCount,
+                folderCount,
+            };
+        }
+    });
+    // Write content to file (supports SSH remote)
+    electron_1.ipcMain.handle('fs:writeFile', async (_, filePath, content, sshRemoteId) => {
+        try {
+            // SSH remote: dispatch to remote fs operations
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                const result = await (0, remote_fs_1.writeFileRemote)(filePath, content, sshConfig);
+                if (!result.success) {
+                    throw new Error(result.error || 'Failed to write remote file');
+                }
+                return { success: true };
+            }
+            // Local: use standard fs operations
+            await promises_1.default.writeFile(filePath, content, 'utf-8');
+            return { success: true };
+        }
+        catch (error) {
+            throw new Error(`Failed to write file: ${error}`);
+        }
+    });
+    // Write a base64 data URL to disk as binary (supports SSH remote). Used by
+    // the image annotator's "save to file" flow, where the composited image is a
+    // `data:image/...;base64,...` URL that must be written as raw bytes (the
+    // plain `fs:writeFile` handler encodes content as UTF-8, which corrupts
+    // binary payloads).
+    electron_1.ipcMain.handle('fs:writeImageFile', async (_, filePath, dataUrl, sshRemoteId) => {
+        try {
+            const commaIndex = dataUrl.indexOf(',');
+            const base64 = commaIndex >= 0 && dataUrl.startsWith('data:') ? dataUrl.slice(commaIndex + 1) : dataUrl;
+            const buffer = Buffer.from(base64, 'base64');
+            // SSH remote: writeFileRemote accepts a Buffer and base64-encodes it
+            // for safe transfer, decoding on the remote side.
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                const result = await (0, remote_fs_1.writeFileRemote)(filePath, buffer, sshConfig);
+                if (!result.success) {
+                    throw new Error(result.error || 'Failed to write remote file');
+                }
+                return { success: true };
+            }
+            await promises_1.default.writeFile(filePath, buffer);
+            return { success: true };
+        }
+        catch (error) {
+            throw new Error(`Failed to write image file: ${error}`);
+        }
+    });
+    // Create a directory (supports SSH remote). Recursive so intermediate
+    // parents are created as needed.
+    electron_1.ipcMain.handle('fs:mkdir', async (_, dirPath, sshRemoteId) => {
+        try {
+            // SSH remote: dispatch to remote fs operations
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                const result = await (0, remote_fs_1.mkdirRemote)(dirPath, sshConfig, true);
+                if (!result.success) {
+                    throw new Error(result.error || 'Failed to create remote directory');
+                }
+                return { success: true };
+            }
+            // Local: standard fs mkdir
+            await promises_1.default.mkdir(dirPath, { recursive: true });
+            return { success: true };
+        }
+        catch (error) {
+            throw new Error(`Failed to create directory: ${error}`);
+        }
+    });
+    // Rename a file or folder (supports SSH remote)
+    electron_1.ipcMain.handle('fs:rename', async (_, oldPath, newPath, sshRemoteId) => {
+        try {
+            // SSH remote: dispatch to remote fs operations
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                const result = await (0, remote_fs_1.renameRemote)(oldPath, newPath, sshConfig);
+                if (!result.success) {
+                    throw new Error(result.error || 'Failed to rename remote file');
+                }
+                return { success: true };
+            }
+            // Local: standard fs rename
+            await promises_1.default.rename(oldPath, newPath);
+            return { success: true };
+        }
+        catch (error) {
+            throw new Error(`Failed to rename: ${error}`);
+        }
+    });
+    // Copy a file or folder from an arbitrary source path into a destination path.
+    // Used by drag-and-drop import of OS files/folders into the file tree. The
+    // source is always a local OS path; the destination is local unless
+    // `sshRemoteId` is set, in which case the source is uploaded to the remote
+    // host over SSH (the file panel is showing a remote session).
+    electron_1.ipcMain.handle('fs:copyPath', async (_, sourcePath, destPath, options) => {
+        try {
+            const overwrite = options?.overwrite ?? false;
+            const sshRemoteId = options?.sshRemoteId;
+            // SSH remote: dest lives on the remote host - upload the local source.
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                await uploadLocalPathToRemote(sourcePath, destPath, sshConfig, overwrite);
+                return { success: true };
+            }
+            // `recursive: true` copies folders wholesale; for plain files it is a no-op.
+            // `force`/`errorOnExist` encode the conflict decision the renderer already made.
+            await promises_1.default.cp(sourcePath, destPath, {
+                recursive: true,
+                force: overwrite,
+                errorOnExist: !overwrite,
+            });
+            return { success: true };
+        }
+        catch (error) {
+            throw new Error(`Failed to copy: ${error}`);
+        }
+    });
+    // Delete a file or folder (with recursive option for folders, supports SSH remote)
+    electron_1.ipcMain.handle('fs:delete', async (_, targetPath, options) => {
+        try {
+            const sshRemoteId = options?.sshRemoteId;
+            // SSH remote: dispatch to remote fs operations
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                const result = await (0, remote_fs_1.deleteRemote)(targetPath, sshConfig, options?.recursive ?? true);
+                if (!result.success) {
+                    throw new Error(result.error || 'Failed to delete remote file');
+                }
+                return { success: true };
+            }
+            await deleteLocalPath(targetPath, options?.recursive ?? true);
+            return { success: true };
+        }
+        catch (error) {
+            throw new Error(`Failed to delete: ${error}`);
+        }
+    });
+    // Delete a batch of files/folders in ONE IPC call (supports SSH remote).
+    //
+    // The renderer used to loop `fs:delete` per path, which serialized a full
+    // round trip - plus a `stat` and the SSH handshake - behind every single
+    // file. On a slow volume or a remote host that per-file latency is the whole
+    // cost, and a 125-file multi-select took over 30 seconds (issue #1423).
+    //
+    // Unlike `fs:delete` this RESOLVES with a per-path outcome instead of
+    // throwing on the first failure: a partial delete is the normal case for a
+    // bulk operation (one locked or permission-denied file among many), and the
+    // caller needs to know which paths survived so it can report and attribute
+    // them rather than losing the whole batch to one bad entry.
+    electron_1.ipcMain.handle('fs:deleteMany', async (_, targetPaths, options) => {
+        if (!Array.isArray(targetPaths) || targetPaths.length === 0) {
+            return { results: [] };
+        }
+        const recursive = options?.recursive ?? true;
+        const sshRemoteId = options?.sshRemoteId;
+        // SSH remote: one `rm` for the whole batch rather than one per path.
+        if (sshRemoteId) {
+            const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+            if (!sshConfig) {
+                // An unresolvable remote is a configuration failure, not a
+                // per-path one - fail the call rather than reporting 125
+                // identical path errors.
+                throw new Error(`SSH remote not found: ${sshRemoteId}`);
+            }
+            const remoteResults = await (0, remote_fs_1.deleteManyRemote)(targetPaths, sshConfig, recursive);
+            return {
+                results: remoteResults.map((result, index) => ({
+                    path: targetPaths[index],
+                    success: result.success,
+                    ...(result.success ? {} : { error: result.error || 'Failed to delete remote file' }),
+                })),
+            };
+        }
+        // Local: overlap the deletes so per-file latency stops being additive.
+        const results = await (0, concurrency_1.mapWithConcurrency)(targetPaths, concurrency_1.LOCAL_FILE_DELETE_CONCURRENCY, async (targetPath) => {
+            try {
+                await deleteLocalPath(targetPath, recursive);
+                return { path: targetPath, success: true };
+            }
+            catch (error) {
+                return {
+                    path: targetPath,
+                    success: false,
+                    error: error instanceof Error ? error.message : String(error),
+                };
+            }
+        });
+        return { results };
+    });
+    // Compress a folder into a .zip sitting beside it in the parent directory.
+    // The archive is named after the folder; when that name is taken the next
+    // free `-N` suffix is used, so repeated compressions never clobber an
+    // existing archive.
+    electron_1.ipcMain.handle('fs:compressFolder', async (_, folderPath, options) => {
+        const sshRemoteId = options?.sshRemoteId;
+        const folderName = path_1.default.basename(folderPath.replace(/[\\/]+$/, ''));
+        const parentDir = path_1.default.dirname(folderPath.replace(/[\\/]+$/, ''));
+        if (sshRemoteId) {
+            const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+            if (!sshConfig) {
+                throw new Error(`SSH remote not found: ${sshRemoteId}`);
+            }
+            // Remote paths are POSIX regardless of what the desktop runs on, so
+            // join with '/' rather than path.join (which uses '\\' on Windows).
+            const destPath = await resolveUniqueZipPath(`${parentDir.replace(/\\/g, '/')}/${folderName}`, async (candidate) => {
+                const result = await (0, remote_fs_1.existsRemote)(candidate, sshConfig);
+                if (!result.success) {
+                    throw new Error(result.error || 'Failed to check remote path');
+                }
+                return result.data === true;
+            });
+            const result = await (0, remote_fs_1.compressFolderRemote)(folderPath, destPath, sshConfig);
+            if (!result.success) {
+                throw new Error(result.error || 'Failed to compress remote folder');
+            }
+            return { success: true, path: destPath, name: path_1.default.posix.basename(destPath) };
+        }
+        const destPath = await resolveUniqueZipPath(path_1.default.join(parentDir, folderName), async (candidate) => (0, fs_1.existsSync)(candidate));
+        await new Promise((resolve, reject) => {
+            const output = (0, fs_1.createWriteStream)(destPath);
+            const archive = (0, archiver_1.default)('zip', { zlib: { level: 9 } });
+            output.on('close', () => resolve());
+            output.on('error', reject);
+            archive.on('error', reject);
+            archive.pipe(output);
+            // Nest everything under the folder's own name so unzipping produces a
+            // single folder rather than spraying its contents into the cwd.
+            archive.directory(folderPath, folderName);
+            void archive.finalize();
+        });
+        return { success: true, path: destPath, name: path_1.default.basename(destPath) };
+    });
+    // Count items in a directory (for delete confirmation, supports SSH remote)
+    electron_1.ipcMain.handle('fs:countItems', async (_, dirPath, sshRemoteId) => {
+        try {
+            // SSH remote: dispatch to remote fs operations
+            if (sshRemoteId) {
+                const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
+                if (!sshConfig) {
+                    throw new Error(`SSH remote not found: ${sshRemoteId}`);
+                }
+                const result = await (0, remote_fs_1.countItemsRemote)(dirPath, sshConfig);
+                if (!result.success || !result.data) {
+                    throw new Error(result.error || 'Failed to count remote items');
+                }
+                return result.data;
+            }
+            // Local: standard fs count
+            let fileCount = 0;
+            let folderCount = 0;
+            const countRecursive = async (dir) => {
+                const entries = await promises_1.default.readdir(dir, { withFileTypes: true });
+                for (const entry of entries) {
+                    const fullPath = path_1.default.join(dir, entry.name);
+                    const resolved = await (0, dirent_utils_1.resolveDirentType)(entry, fullPath);
+                    if (resolved.isDirectory) {
+                        folderCount++;
+                        await countRecursive(fullPath);
+                    }
+                    else {
+                        // Files, symlinks-to-files, and broken symlinks all count as files
+                        fileCount++;
+                    }
+                }
+            };
+            await countRecursive(dirPath);
+            return { fileCount, folderCount };
+        }
+        catch (error) {
+            throw new Error(`Failed to count items: ${error}`);
+        }
+    });
+    // Fetch image from URL and return as base64 data URL (avoids CORS issues)
+    // Only allows http/https and blocks requests to private/internal networks (SSRF protection)
+    electron_1.ipcMain.handle('fs:fetchImageAsBase64', async (_, url) => {
+        try {
+            // Validate URL and enforce protocol whitelist
+            let parsed;
+            try {
+                parsed = new URL(url);
+            }
+            catch {
+                throw new Error(`Invalid URL: ${url}`);
+            }
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                throw new Error(`Protocol not allowed: ${parsed.protocol}`);
+            }
+            // Block requests to private/internal network addresses
+            const hostname = parsed.hostname.toLowerCase();
+            if (isPrivateHostname(hostname)) {
+                throw new Error(`Requests to private/internal addresses are not allowed: ${hostname}`);
+            }
+            const response = await (0, fetchWithTimeout_1.fetchWithTimeout)(url, {}, IMAGE_FETCH_TIMEOUT_MS);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            // Validate response content-type is an image
+            const contentType = response.headers.get('content-type') || '';
+            if (!contentType.startsWith('image/')) {
+                throw new Error(`Response is not an image: ${contentType}`);
+            }
+            const arrayBuffer = await response.arrayBuffer();
+            const buffer = Buffer.from(arrayBuffer);
+            const base64 = buffer.toString('base64');
+            return `data:${contentType};base64,${base64}`;
+        }
+        catch (error) {
+            void (0, sentry_1.captureException)(error);
+            // Return null on failure - let caller handle gracefully
+            logger_1.logger.warn(`Failed to fetch image from ${url}: ${error}`, 'fs:fetchImageAsBase64');
+            return null;
+        }
+    });
+    // Start an OS-level file drag-out (drag a file from the file panel to Finder/
+    // Explorer). Uses Electron's `webContents.startDrag`, which must run on the
+    // sender's webContents and *replaces* the in-flight HTML5 drag - the renderer
+    // gates this behind a modifier so the normal move/@mention drag is untouched.
+    //
+    // `paths` are absolute LOCAL paths that must already exist on disk: for remote
+    // (SSH) files the renderer downloads to a temp file first and passes that. We
+    // filter to existing paths so a stale/racing path can't make startDrag throw.
+    // Fire-and-forget (`ipcMain.on`) so it attaches to the live drag gesture with
+    // minimal latency.
+    electron_1.ipcMain.on('fs:startDragOut', (event, paths) => {
+        try {
+            if (!Array.isArray(paths))
+                return;
+            const existing = paths.filter((p) => typeof p === 'string' && p.length > 0 && (0, fs_1.existsSync)(p));
+            if (existing.length === 0)
+                return;
+            const icon = (0, drag_out_icon_1.getDragOutIcon)();
+            // `file` for a single item, `files` for a batch - both are valid startDrag
+            // shapes; passing the singular form for one item is the documented default.
+            event.sender.startDrag(existing.length === 1
+                ? { file: existing[0], icon }
+                : { file: existing[0], files: existing, icon });
+        }
+        catch (error) {
+            logger_1.logger.warn(`Failed to start OS file drag-out: ${error}`, 'fs:startDragOut');
+            void (0, sentry_1.captureException)(error);
+        }
+    });
+}

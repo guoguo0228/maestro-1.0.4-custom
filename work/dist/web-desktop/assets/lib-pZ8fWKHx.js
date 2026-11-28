@@ -1,0 +1,3 @@
+var u=["area","base","basefont","bgsound","br","col","command","embed","frame","hr","image","img","input","keygen","link","meta","param","source","track","wbr"],i={}.hasOwnProperty;function m(n,l){const t=l||{};function e(r,...d){let a=e.invalid;const o=e.handlers;if(r&&i.call(r,n)){const s=String(r[n]);a=i.call(o,s)?o[s]:e.unknown}if(a)return a.call(this,r,...d)}return e.handlers=t.handlers||{},e.invalid=t.invalid,e.unknown=t.unknown,e}var f=/[ \t\n\f\r]/g;function p(n){return typeof n=="object"?n.type==="text"?c(n.value):!1:c(n)}function c(n){return n.replace(f,"")===""}export{m as n,u as r,p as t};
+
+//# sourceMappingURL=lib-pZ8fWKHx.js.map

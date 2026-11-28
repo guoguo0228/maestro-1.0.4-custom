@@ -1,0 +1,3 @@
+import{a as f}from"./rolldown-runtime-Dwys_PaA.js";import{i as m}from"./vendor-react-BgYChrJX.js";var r=f(m());function b(c,a){const e=a?.defaultDirectionFor,[u,i]=(0,r.useState)(c),[n,s]=(0,r.useState)(()=>a?.initialDirection??e?.(c)??"asc"),l=(0,r.useCallback)(t=>{i(o=>(s(o===t?d=>d==="asc"?"desc":"asc":e?.(t)??"asc"),t))},[e]),S=(0,r.useCallback)((t,o)=>{i(t),s(o??e?.(t)??"asc")},[e]);return{sortKey:u,direction:n,isDescending:n==="desc",toggleSort:l,setSort:S}}export{b as t};
+
+//# sourceMappingURL=useTableSort-krpi6fGh.js.map

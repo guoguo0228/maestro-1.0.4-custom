@@ -1,0 +1,163 @@
+{
+  "baselineFiles": 2690,
+  "workFiles": 2703,
+  "added": 13,
+  "modified": 9,
+  "deleted": 0,
+  "files": [
+    {
+      "path": "dist/main/engineering/cache.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "29df61b61b889b11249b98c276a06bc5aaa99eed66c4dd41e91ad32229ff346e",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/clients.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "284212aa9ff9d6b65030e9fecb59bf1d08f3ef0a239a6116dab3e136b209fb6f",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/codex-toml.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "030ff66dad176bc4c52f82d7cc6b11b0a04e061fafb49359fb4474dc20be270e",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/env-detect.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "5f4afaee1267b32e9be2c64387b623449f8de64c8aef9adaf3b909d430e10694",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/exec.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "c3e0e2ac1f93aec8966a5879eb955df553c3a4faf75bb28eaa1c260fe692d75f",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/fs-utils.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "1106ceb2b2904876bfaa204f460294f5cc049e96f6fd52efa735e8168f08a483",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/index.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "a81b89d0439e673307106aaa3fe694340d8b50cbea40d284137c1b36f5c6d550",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/python-env.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "b01d558182c69be89b0d8c192f659728a78ce8a5d2e7000742163c7cbde28094",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/settings-state.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "29ed4ffe15d1f6734dbc9656e2583a6b64e1e93a6692558e5bd61652032b4fc8",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/engineering/solidworks-setup.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "8cf347979b6b687ded29b1be81f7e6f087a4cb7fb9255193f1dd746de6c4362e",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/group-chat/group-chat-agent.js",
+      "change": "modified",
+      "baselineSha256": "2f0141183caf96f2c7434b5a4f337dbd45e4c62b012317bb90b5db277bf6c667",
+      "workSha256": "01e9c6b3fd7b3932dd173ac330a984e528b151018fdbb4c490166df165b1fd89",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/group-chat/group-chat-membership.js",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "6dbd4c7b5a7f93910ae460fc73e4099d2d96c1a3263ae713348f4229ae22c998",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/group-chat/group-chat-router.js",
+      "change": "modified",
+      "baselineSha256": "76cd056e6ad95e18dc87d0a29b37ffa51c4af713bcf33640419c0547c5e5135b",
+      "workSha256": "439550057073b1adfb8a4f0a444bbb29a355b850e8c5bf108bf9fd245106352e",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/group-chat/group-chat-storage.js",
+      "change": "modified",
+      "baselineSha256": "cbc8ce203c25e400f65da82134370c1daf125ce333e9e8a8b459ce6f5ab57e6d",
+      "workSha256": "b4e3c232b86fa3edfe8ce304c9ed85289bd312066b74df0f08a7aff800c9f32f",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/ipc/handlers/groupChat.js",
+      "change": "modified",
+      "baselineSha256": "c07887a72658482e0985fcf79f9a8575b09e9f9896bc8ab0f2451bc9620a9af1",
+      "workSha256": "f96afeb20de626025b7cae45b213a8436c030ad894ce9b7e9841c776ad0f644d",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/ipc/handlers/system.js",
+      "change": "modified",
+      "baselineSha256": "ebfbd2b6045acf08ff92625a53dad901fa4a5959b589a614170af8e5d9ae21bc",
+      "workSha256": "91a47039e236b38a25a6ce4e3db589565666b1d6f64428a07cc385d4abf01c91",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/main/preload.js",
+      "change": "modified",
+      "baselineSha256": "ddd9e3923dc9f259399a69543f585f1b154cd96e4796bbebbafec8278c595f7c",
+      "workSha256": "6a5436d3d8e114afef6aab7d141d2e75bae1982dfe94c2d9a462518bd25cba97",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/renderer/assets/Modal-MwE3lmzN.js",
+      "change": "modified",
+      "baselineSha256": "522e90cc484d97359f2be675f5b1ecb572c0f2de1ba034580e222f649167389b",
+      "workSha256": "f05dc6733a7411695cf5f728984a26fa6a5a1f1c83bb188c6db6f23d0b6eaef0",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/renderer/assets/group-chat-members.mjs",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "40ad6ffc4e6faf815f2a725887988f8b42cfd49cd9ae29bd48bbdbfe3e9cab97",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/renderer/assets/index-Bvvul4zH.js",
+      "change": "modified",
+      "baselineSha256": "0015891c20102bfa159e4738ba1799d9e92bb92644c074a2b144f555c5514491",
+      "workSha256": "6cb15c495d5a789a984046b862c3d1752131ea62b98d5bea2bebee93f4ecedeb",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/renderer/assets/solidworks-setup-ui.mjs",
+      "change": "added",
+      "baselineSha256": null,
+      "workSha256": "0b57fbf74de4e013dff5df9a4a6449f61b9aa2e320a862458eb0810925a763c6",
+      "syntaxCheck": "passed"
+    },
+    {
+      "path": "dist/renderer/assets/useModalLayer-MYwpmS_x.js",
+      "change": "modified",
+      "baselineSha256": "3bd576212171ae56918f4bbcdcbd8e4209400a0fd2d28f54bbc1a70224a8b48c",
+      "workSha256": "7705b68484403ec849f6583b32b8efdcee975fe25a1a94f469296ad45741eed4",
+      "syntaxCheck": "passed"
+    }
+  ]
+}

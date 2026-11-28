@@ -1,0 +1,3 @@
+import{n as c}from"./vendor-react-BgYChrJX.js";var d=c();function p({label:t,theme:e,color:n,title:o,className:s="",style:i,testId:a}){const r=n??e.colors.accent;return(0,d.jsx)("span",{className:`flex-shrink-0 px-1 py-0.5 rounded text-3xs font-bold uppercase tracking-wide ${s}`,style:{backgroundColor:`${r}20`,color:r,...i},title:o,"data-testid":a,children:t})}export{p as t};
+
+//# sourceMappingURL=MiniBadge-CHZWAl5b.js.map

@@ -1,0 +1,1 @@
+export{A as createArchitectureServices}from"./vendor-mermaid-De2TSDJ5.js";

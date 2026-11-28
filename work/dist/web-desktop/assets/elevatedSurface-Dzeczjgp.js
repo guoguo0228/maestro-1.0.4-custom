@@ -1,0 +1,3 @@
+import{c as o,r as n}from"./colorContrast-CqDv9DMW.js";var d=.05,b=.35,c="0 10px 28px rgb(0 0 0 / 0.5), 0 2px 6px rgb(0 0 0 / 0.3)",u="0 10px 28px rgb(0 0 0 / 0.16), 0 2px 6px rgb(0 0 0 / 0.1)";function x(r){const e=r.surfaceElevated??n(r.bgActivity,r.textMain,d),t=n(r.border,r.textMain,b),a=o(e);return{background:e,border:t,shadow:a!==null&&a>.4?u:c}}function p(r){const{background:e,border:t,shadow:a}=x(r.colors);return{backgroundColor:e,border:`1px solid ${t}`,boxShadow:a}}export{x as n,p as t};
+
+//# sourceMappingURL=elevatedSurface-Dzeczjgp.js.map

@@ -1,0 +1,4 @@
+import{n}from"./mermaid-parser.core-CBZEomER.js";import{n as t}from"./chunk-Y2CYZVJY-CrVYBJys.js";import{T as o}from"./src-DGQgGQDD.js";import{c as i}from"./chunk-DU6HZSFF-Co7RSm6N.js";import{t as m}from"./chunk-CLGD4ZFX-CNi0aPuy.js";var p={parse:t(async r=>{const e=await n("info",r);o.debug(e)},"parse")},d={version:"11.17.2"},x={parser:p,db:{getVersion:t(()=>d.version,"getVersion")},renderer:{draw:t((r,e,s)=>{o.debug(`rendering info diagram
+`+r);const a=m(e);i(a,100,400,!0),a.append("g").append("text").attr("x",100).attr("y",40).attr("class","version").attr("font-size",32).style("text-anchor","middle").text(`v${s}`)},"draw")}};export{x as diagram};
+
+//# sourceMappingURL=infoDiagram-27XIBGKW-DmW8fFgz.js.map
