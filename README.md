@@ -81,13 +81,16 @@ maestro-1.0.4-custom/
 
 ## 三、获取 `release/app.asar` 与本机部署方法
 
-> **说明**：由于 GitHub 单文件上传限制为 `100 MB`，预构建的 [`release/app.asar`](release/app.asar)（约 `495 MB` / `518,934,019` 字节）未直接提交到 Git 对象库，可通过以下任意一种方式获取后再执行部署。
+> **说明**：由于 GitHub 单文件上传限制为 `100 MB`，预构建的 `release/app.asar`（约 `495 MB` / `518,934,019` 字节）未直接提交到 Git 对象库，可通过以下任意一种方式获取后再执行部署。
+>
+> - **仓库主页**：[https://github.com/guoguo0228/maestro-1.0.4-custom](https://github.com/guoguo0228/maestro-1.0.4-custom)
+> - **最新发布页**：[https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.1](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.1)
 
 ### 方式 A：直接从 GitHub Releases 下载预构建包
 
-1. 从本仓库 **Releases** 页面下载与当前版本对应的 `app.asar` 附件；
-2. 将其放入本仓库的 `release\app.asar` 位置；
-3. （可选）核对其文件大小与 SHA-256 与 [`release/manifest.json`](release/manifest.json) 中的 `releaseAppAsar` 字段一致。
+1. 从本仓库 **[`v1.0.4-custom.1` Release 页面](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.1)** 下载预构建附件 [`app.asar`](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.1/app.asar)（以及同步校验清单 [`manifest.json`](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.1/manifest.json)）；
+2. 将 `app.asar` 放入本仓库的 `release\app.asar` 位置；
+3. （可选）核对其文件大小与 SHA-256 与 [`release/manifest.json`](release/manifest.json) 中的 `releaseAppAsar` 字段一致（`518934019` 字节，`8e871dd76d019ea72396544626e2e2186655de48382b32999645f30c4009cf13`）。
 
 ### 方式 B：基于官方 Maestro 1.0.4 本地重建 `release/app.asar`
 
