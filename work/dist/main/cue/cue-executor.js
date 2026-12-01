@@ -174,7 +174,7 @@ async function executeCuePrompt(config) {
     // agent work time (durationMs feeds the Conductor time credit).
     const runSpan = (0, sleep_tracker_1.beginSleepAwareSpan)();
     // Helper to build a failed result
-    const failedResult = (message) => ({
+    const failedResult = (message, code) => ({
         runId,
         sessionId: session.id,
         sessionName: session.name,
@@ -183,7 +183,7 @@ async function executeCuePrompt(config) {
         event,
         status: 'failed',
         stdout: '',
-        stderr: message,
+        stderr: message, ...(code ? { code } : {}),
         exitCode: null,
         durationMs: (0, sleep_tracker_1.sleepAwareElapsedMs)(runSpan),
         startedAt,
@@ -219,7 +219,7 @@ async function executeCuePrompt(config) {
     const buildResult = await (0, cue_spawn_builder_1.buildSpawnSpec)(config, finalPrompt);
     if (!buildResult.ok) {
         onLog('error', buildResult.message);
-        return failedResult(buildResult.message);
+        return failedResult(buildResult.message, buildResult.code);
     }
     const { spec } = buildResult;
     // Log SSH remote usage

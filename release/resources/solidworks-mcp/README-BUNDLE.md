@@ -84,7 +84,7 @@ foreach ($f in $m.files) {
 
 ## 本机已完成的冒烟验证
 
-使用 `D:\Codex\tools\solidworks-mcp-venv\Scripts\python.exe`（Python 3.13.5）在本目录执行：
+使用 `<venv>\Scripts\python.exe`（Python 3.13.5）在本目录执行：
 
 - `python -B mcp-server\server.py --help` → 正常输出 `--transport/--host/--port/--allow-host/--output-root`
 - 真实 stdio MCP 握手（`initialize` + `notifications/initialized` + `tools/list`）→ 返回 3 个发现工具

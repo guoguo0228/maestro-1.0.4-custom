@@ -300,8 +300,9 @@ test('codex: configure through a space-path .cmd with CLI verification succeeds'
   }
   const home = await tempHome();
   const root = await tempHome();
-  const pythonPath = 'D:\\Codex\\tools\\solidworks-mcp-venv\\Scripts\\python.exe';
-  const serverPath = 'D:\\Codex\\Maestro-Workspace\\maestro_104_custom\\release\\resources\\solidworks-mcp\\mcp-server\\server.py';
+  const pythonPath = process.env.SOLIDWORKS_MCP_PYTHON ||
+    path.join(process.env.LOCALAPPDATA || home, 'Maestro', 'solidworks-mcp-venv', 'Scripts', 'python.exe');
+  const serverPath = path.resolve(__dirname, '../../release/resources/solidworks-mcp/mcp-server/server.py');
   if (!require('node:fs').existsSync(pythonPath) || !require('node:fs').existsSync(serverPath)) {
     t.skip('audit runtime not available');
     return;

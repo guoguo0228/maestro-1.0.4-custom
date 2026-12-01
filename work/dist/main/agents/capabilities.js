@@ -108,6 +108,7 @@ exports.AGENT_CAPABILITIES = {
      * See .maestro/playbooks/Codex-Support.md for investigation details.
      */
     codex: {
+        supportsStandardPermissionMode: true,
         supportsResume: true, // exec resume <id> (v0.30.0+) - Verified
         supportsReadOnlyMode: true, // --sandbox read-only - Verified
         supportsJsonOutput: true, // --json flag - Verified
@@ -181,6 +182,8 @@ exports.AGENT_CAPABILITIES = {
     },
     'deepseek-harness': {
         ...types_1.DEFAULT_CAPABILITIES,
+        supportsStandardPermissionMode: true,
+        supportsNoTools: false,
         supportsModelSelection: true,
         supportsResume: true,
         supportsReadOnlyMode: true,
@@ -209,6 +212,8 @@ exports.AGENT_CAPABILITIES = {
      * false rather than guessed at.
      */
     antigravity: {
+        supportsStandardPermissionMode: true,
+        supportsNoTools: false,
         supportsResume: true, // --conversation <id>
         supportsReadOnlyMode: false, // No flag makes it read-only; workspace writes stay auto-allowed
         supportsJsonOutput: true, // --output-format stream-json
@@ -235,7 +240,7 @@ exports.AGENT_CAPABILITIES = {
         supportsAppendSystemPrompt: false,
         supportsProjectMemory: false,
         supportsPromptViaStdin: false, // Docs give the prompt as `-p "<text>"`; stdin delivery is unstated
-        supportsAdditionalDirectories: false, // No documented flag for extra workspace roots
+        supportsAdditionalDirectories: true, // --add-dir; managed launches only forward approved writable roots
         tokenSpeedMeasurement: 'none', // step_update usage: per-step vs running total unverified against a live run
     },
     /**

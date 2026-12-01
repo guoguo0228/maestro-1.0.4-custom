@@ -10,3 +10,11 @@
 *.tmp
 *.bak
 *.log
+/release-option-c/
+/backups/
+/restore-custom-origin/
+*.asar
+*.zip
+**/node_modules/
+**/__pycache__/
+*.pyc

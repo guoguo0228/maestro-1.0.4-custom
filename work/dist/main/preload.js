@@ -939,17 +939,31 @@ function createGroupChatApi() {
     saveImage: (id, imageData, filename) => import_electron14.ipcRenderer.invoke("groupChat:saveImage", id, imageData, filename),
     // Moderator
     startModerator: (id) => import_electron14.ipcRenderer.invoke("groupChat:startModerator", id),
-    sendToModerator: (id, message, images, readOnly) => import_electron14.ipcRenderer.invoke("groupChat:sendToModerator", id, message, images, readOnly),
+    sendToModerator: (id, message, images, readOnly, launchRequest) => launchRequest === void 0
+      ? import_electron14.ipcRenderer.invoke("groupChat:sendToModerator", id, message, images, readOnly)
+      : import_electron14.ipcRenderer.invoke("groupChat:sendToModerator", id, message, images, readOnly, launchRequest),
     // Execution queue. The queue lives in MAIN, so every one of these returns
     // the whole state and main also broadcasts it on `groupChat:queueState` -
     // a client renders what it is told rather than its own private copy, which
     // is what made a phone's queue invisible to the desktop.
-    submitMessage: (id, item) => import_electron14.ipcRenderer.invoke("groupChat:submitMessage", id, item),
+    submitMessage: (id, item, launchRequest) => {
+      const nextItem = buildQueueItemWithLaunchRequest(item, launchRequest, null);
+      return launchRequest === void 0
+        ? import_electron14.ipcRenderer.invoke("groupChat:submitMessage", id, nextItem)
+        : import_electron14.ipcRenderer.invoke("groupChat:submitMessage", id, nextItem, launchRequest);
+    },
     getQueue: (id) => import_electron14.ipcRenderer.invoke("groupChat:getQueue", id),
-    queueAdd: (id, item) => import_electron14.ipcRenderer.invoke("groupChat:queueAdd", id, item),
+    queueAdd: (id, item, launchRequest) => {
+      const nextItem = buildQueueItemWithLaunchRequest(item, launchRequest, null);
+      return launchRequest === void 0
+        ? import_electron14.ipcRenderer.invoke("groupChat:queueAdd", id, nextItem)
+        : import_electron14.ipcRenderer.invoke("groupChat:queueAdd", id, nextItem, launchRequest);
+    },
     queueRemove: (id, itemId) => import_electron14.ipcRenderer.invoke("groupChat:queueRemove", id, itemId),
     queueReorder: (id, itemId, toIndex) => import_electron14.ipcRenderer.invoke("groupChat:queueReorder", id, itemId, toIndex),
-    queueResume: (id) => import_electron14.ipcRenderer.invoke("groupChat:queueResume", id),
+    queueResume: (id, itemId) => itemId === void 0
+      ? import_electron14.ipcRenderer.invoke("groupChat:queueResume", id)
+      : import_electron14.ipcRenderer.invoke("groupChat:queueResume", id, itemId),
     onQueueState: (callback) => {
       const handler = (_e, groupChatId, state) => callback(groupChatId, state);
       import_electron14.ipcRenderer.on("groupChat:queueState", handler);
@@ -1011,7 +1025,7 @@ function createGroupChatApi() {
       return () => import_electron14.ipcRenderer.removeListener("groupChat:participantLiveOutput", handler);
     },
     onAutoRunTriggered: (callback) => {
-      const handler = (_, groupChatId, participantName, filename) => callback(groupChatId, participantName, filename);
+      const handler = (_, groupChatId, participantName, filename, permissionMode) => callback(groupChatId, participantName, filename, permissionMode);
       import_electron14.ipcRenderer.on("groupChat:autoRunTriggered", handler);
       return () => import_electron14.ipcRenderer.removeListener("groupChat:autoRunTriggered", handler);
     },
@@ -4530,6 +4544,184 @@ function createCodexVisualizationApi() {
   };
 }
 
+// src/main/preload/security.ts
+var import_electron66 = require("electron");
+var providerSandboxConfirmer = null;
+var PRELOAD_PROVIDER_SANDBOX_AGENTS = new Set(["claude-code", "codex", "deepseek-harness", "antigravity"]);
+var PRELOAD_RECONFIRM_MODES = new Set(["standard", "readonly"]);
+var PRELOAD_RECONFIRM_CONTEXT_KINDS = new Set([
+  "desktop",
+  "resume",
+  "switch-provider",
+  "cross-agent",
+  "handoff",
+  "group-chat",
+  "cue",
+  "maestro-cli"
+]);
+var PRELOAD_NOTICE_VERSION = "2026-c-v1";
+var PRELOAD_RECONFIRM_TARGET_KEYS = new Set([
+  "agentId",
+  "mode",
+  "workDir",
+  "contextKind",
+  "maestroSessionId",
+  "agentSessionId",
+  "effectiveModelId",
+  "noticeVersion"
+]);
+var PRELOAD_RECONFIRM_REPLY_KEYS = new Set([
+  "confirmed",
+  "agentId",
+  "mode",
+  "workDir",
+  "contextKind",
+  "maestroSessionId",
+  "agentSessionId",
+  "effectiveModelId"
+]);
+function isValidPreloadLaunchString(value) {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 512 &&
+    value.trim() === value &&
+    !/[\x00-\x1f\x7f]/.test(value);
+}
+function isValidPreloadAgentSessionId(value) {
+  return value === null || (typeof value === "string" && /^[\w][\w.:-]{0,255}$/.test(value));
+}
+function hasOnlyPreloadKeys(obj, allowedKeys) {
+  const keys = Object.keys(obj);
+  return keys.length === allowedKeys.size && keys.every((key) => allowedKeys.has(key));
+}
+function hasValidPreloadInstance(obj) {
+  if (!Object.hasOwn(obj, "maestroSessionId") || !isValidPreloadLaunchString(obj.maestroSessionId)) return false;
+  if (!Object.hasOwn(obj, "agentSessionId") || !isValidPreloadAgentSessionId(obj.agentSessionId)) return false;
+  if (!Object.hasOwn(obj, "effectiveModelId") || (obj.effectiveModelId !== null && !isValidPreloadLaunchString(obj.effectiveModelId))) {
+    return false;
+  }
+  return true;
+}
+function extractValidReconfirmationTarget(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  if (payload.code !== "PROVIDER_SANDBOX_RECONFIRM_REQUIRED") return null;
+  const target = payload.reconfirmationTarget;
+  if (!target || typeof target !== "object" || Array.isArray(target)) return null;
+  if (!hasOnlyPreloadKeys(target, PRELOAD_RECONFIRM_TARGET_KEYS)) return null;
+  if (!PRELOAD_PROVIDER_SANDBOX_AGENTS.has(target.agentId)) return null;
+  if (!PRELOAD_RECONFIRM_MODES.has(target.mode)) return null;
+  if (target.agentId === "antigravity" && target.mode === "readonly") return null;
+  if (typeof target.workDir !== "string" || !target.workDir.trim() || target.workDir.includes("\0")) return null;
+  if (!PRELOAD_RECONFIRM_CONTEXT_KINDS.has(target.contextKind)) return null;
+  if (target.noticeVersion !== PRELOAD_NOTICE_VERSION) return null;
+  if (!hasValidPreloadInstance(target)) return null;
+  return {
+    agentId: target.agentId,
+    mode: target.mode,
+    workDir: target.workDir,
+    contextKind: target.contextKind,
+    maestroSessionId: target.maestroSessionId,
+    agentSessionId: target.agentSessionId,
+    effectiveModelId: target.effectiveModelId,
+    noticeVersion: target.noticeVersion
+  };
+}
+function validateReconfirmationReply(reply, target) {
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) return null;
+  if (!hasOnlyPreloadKeys(reply, PRELOAD_RECONFIRM_REPLY_KEYS)) return null;
+  if (!hasValidPreloadInstance(reply)) return null;
+  if (
+    reply.confirmed !== true ||
+    reply.agentId !== target.agentId ||
+    reply.mode !== target.mode ||
+    reply.workDir !== target.workDir ||
+    reply.contextKind !== target.contextKind ||
+    reply.maestroSessionId !== target.maestroSessionId ||
+    reply.agentSessionId !== target.agentSessionId ||
+    reply.effectiveModelId !== target.effectiveModelId
+  ) {
+    return null;
+  }
+  return {
+    confirmed: true,
+    agentId: target.agentId,
+    mode: target.mode,
+    workDir: target.workDir,
+    contextKind: target.contextKind,
+    maestroSessionId: target.maestroSessionId,
+    agentSessionId: target.agentSessionId,
+    effectiveModelId: target.effectiveModelId
+  };
+}
+function buildQueueItemWithLaunchRequest(item, launchRequest, reconfirmation) {
+  if (!item || typeof item !== "object") return item;
+  if (launchRequest === void 0 && !reconfirmation) return item;
+  const baseLaunch = item.launchRequest && typeof item.launchRequest === "object"
+    ? item.launchRequest
+    : (launchRequest && typeof launchRequest === "object" ? launchRequest : {});
+  return {
+    ...item,
+    launchRequest: {
+      ...baseLaunch,
+      ...(reconfirmation ? { reconfirmation } : {})
+    }
+  };
+}
+async function requestPreloadReconfirmation(target) {
+  if (typeof providerSandboxConfirmer !== "function") return null;
+  try {
+    const reply = await providerSandboxConfirmer({ ...target });
+    return validateReconfirmationReply(reply, target);
+  } catch {
+    return null;
+  }
+}
+async function invokeWithProviderSandboxReconfirmation(invokeAttempt) {
+  try {
+    const firstResult = await invokeAttempt(null);
+    const target = extractValidReconfirmationTarget(firstResult);
+    if (!target || typeof providerSandboxConfirmer !== "function") {
+      return firstResult;
+    }
+    const reconfirmation = await requestPreloadReconfirmation(target);
+    if (!reconfirmation) {
+      return firstResult;
+    }
+    return await invokeAttempt(reconfirmation);
+  } catch (err) {
+    const target = extractValidReconfirmationTarget(err);
+    if (!target || typeof providerSandboxConfirmer !== "function") {
+      throw err;
+    }
+    const reconfirmation = await requestPreloadReconfirmation(target);
+    if (!reconfirmation) {
+      throw err;
+    }
+    return await invokeAttempt(reconfirmation);
+  }
+}
+function createSecurityApi() {
+  return {
+    getPolicy: () => import_electron66.ipcRenderer.invoke("security:getPolicy"),
+    savePolicy: (patch) => import_electron66.ipcRenderer.invoke("security:savePolicy", patch),
+    getAuditLog: (query) => import_electron66.ipcRenderer.invoke("security:getAuditLog", query),
+    clearAuditLog: () => import_electron66.ipcRenderer.invoke("security:clearAuditLog"),
+    listRules: () => import_electron66.ipcRenderer.invoke("security:listRules"),
+    addRule: (rule) => import_electron66.ipcRenderer.invoke("security:addRule", rule),
+    removeRule: (ruleId) => import_electron66.ipcRenderer.invoke("security:removeRule", ruleId),
+    probeCodexSandbox: (options) => import_electron66.ipcRenderer.invoke("security:probeCodexSandbox", options),
+    getStatus: () => import_electron66.ipcRenderer.invoke("security:getStatus"),
+    getProviderSandboxState: () => import_electron66.ipcRenderer.invoke("security:getProviderSandboxState"),
+    setProviderSandboxConsent: (payload) => import_electron66.ipcRenderer.invoke("security:setProviderSandboxConsent", payload),
+    registerProviderSandboxConfirmer: (fn) => {
+      if (typeof fn !== "function") {
+        throw new TypeError("registerProviderSandboxConfirmer requires a function");
+      }
+      providerSandboxConfirmer = fn;
+    }
+  };
+}
+
 // src/shared/maestro-cli.ts
 var MAESTRO_CLI_PATH_ARG_PREFIX = "--maestro-cli-path=";
 
@@ -4699,7 +4891,9 @@ import_electron65.contextBridge.exposeInMainWorld("maestro", {
   // Session Images API (resolve maestro-image:// refs back to data URLs)
   images: createImagesApi(),
   // Codex `visualize` content references rendered inline
-  codexVisualization: createCodexVisualizationApi()
+  codexVisualization: createCodexVisualizationApi(),
+  // Maestro Security boundary, auto-review, execpolicy, audit & sandbox probe API
+  security: createSecurityApi()
 });
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

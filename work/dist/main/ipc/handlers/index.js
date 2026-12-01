@@ -12,6 +12,7 @@ exports.registerMaestroCliHandlers = exports.registerFeedbackHandlers = exports.
 exports.wireEmptySecondaryWindowAutoClose = exports.wireWindowRegistryBroadcast = exports.registerWindowsHandlers = exports.registerAgentRunHandlers = exports.registerContextTimelineHandlers = exports.registerTabsHandlers = exports.registerMemoryHandlers = exports.registerPromptsHandlers = void 0;
 exports.registerAllHandlers = registerAllHandlers;
 const electron_1 = require("electron");
+const { getSecurityRuntime } = require("../../security/runtime");
 const git_1 = require("./git");
 Object.defineProperty(exports, "registerGitHandlers", { enumerable: true, get: function () { return git_1.registerGitHandlers; } });
 const autorun_1 = require("./autorun");
@@ -136,6 +137,15 @@ const history_2 = require("../../../shared/history");
  * in main/index.ts where the webServer variable is defined.
  */
 function registerAllHandlers(deps) {
+    const securityRuntime = getSecurityRuntime({
+        getMainWindow: deps.getMainWindow,
+        getProcessManager: deps.getProcessManager,
+        getAgentDetector: deps.getAgentDetector,
+        getSettingsStore: () => deps.settingsStore,
+        getAgentConfigsStore: () => deps.agentConfigsStore,
+        getSessionsStore: () => deps.sessionsStore,
+    });
+    securityRuntime.securityIpcHandlers.register(electron_1.ipcMain);
     (0, git_1.registerGitHandlers)({
         settingsStore: deps.settingsStore,
         getMainWindow: deps.getMainWindow,
@@ -237,8 +247,11 @@ function registerAllHandlers(deps) {
     (0, ssh_remote_1.registerSshRemoteHandlers)({
         settingsStore: deps.settingsStore,
     });
-    // Register filesystem handlers (no dependencies needed - uses stores directly)
-    (0, filesystem_1.registerFilesystemHandlers)();
+    // Register filesystem handlers (wrapped with Maestro FS security guard)
+    (0, filesystem_1.registerFilesystemHandlers)({
+        ipcMain: securityRuntime.fsGuard.wrapIpcMain(electron_1.ipcMain),
+        securityRuntime,
+    });
     (0, parquet_1.registerParquetHandlers)();
     // Register attachments handlers
     (0, attachments_1.registerAttachmentsHandlers)({

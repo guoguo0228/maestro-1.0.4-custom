@@ -43,6 +43,49 @@ const file_tree_walk_1 = require("../../utils/file-tree-walk");
 const drag_out_icon_1 = require("../../utils/drag-out-icon");
 const stores_1 = require("../../stores");
 const sentry_1 = require("../../utils/sentry");
+const { getSecurityRuntime, isSensitiveFilename } = require("../../security/runtime");
+async function appendGuardedDirectoryEntries(archive, rootFolder, archiveRootName, securityRuntime) {
+    const policyMod = require('../../security/policy');
+    const policyConfig = typeof securityRuntime?.getPolicy === 'function'
+        ? securityRuntime.getPolicy()
+        : policyMod.loadSecurityPolicy();
+    async function walkAndAdd(currentDir, currentRelPosix) {
+        const entries = await promises_1.default.readdir(currentDir, { withFileTypes: true });
+        for (const entry of entries) {
+            const fullPath = path_1.default.join(currentDir, entry.name);
+            const relPosix = currentRelPosix ? `${currentRelPosix}/${entry.name}` : entry.name;
+            const lstat = await promises_1.default.lstat(fullPath);
+            if (lstat.isSymbolicLink()) {
+                continue;
+            }
+            if (isSensitiveFilename(fullPath)) {
+                continue;
+            }
+            const evalRes = policyMod.evaluateFileOperation({
+                operation: 'read',
+                path: fullPath,
+                policyConfig,
+                dataDir: securityRuntime?.dataDir,
+            });
+            if (evalRes?.zone === 'hard_redline' || evalRes?.decision === 'deny') {
+                continue;
+            }
+            if (lstat.isDirectory()) {
+                const subEntries = await promises_1.default.readdir(fullPath);
+                if (subEntries.length === 0) {
+                    archive.append('', { name: `${relPosix}/` });
+                }
+                else {
+                    await walkAndAdd(fullPath, relPosix);
+                }
+            }
+            else if (lstat.isFile()) {
+                archive.file(fullPath, { name: relPosix });
+            }
+        }
+    }
+    await walkAndAdd(rootFolder, archiveRootName);
+}
 const concurrency_1 = require("../../utils/concurrency");
 /**
  * Recursively upload a local directory to a remote host over SSH.
@@ -207,13 +250,15 @@ async function deleteLocalPath(targetPath, recursive) {
         await promises_1.default.unlink(targetPath);
     }
 }
-function registerFilesystemHandlers() {
+function registerFilesystemHandlers(options = {}) {
+    const securityRuntime = options?.securityRuntime || getSecurityRuntime();
+    const ipcMain = options?.ipcMain || securityRuntime.fsGuard.wrapIpcMain(electron_1.ipcMain);
     // Get user home directory
-    electron_1.ipcMain.handle('fs:homeDir', () => {
+    ipcMain.handle('fs:homeDir', () => {
         return os_1.default.homedir();
     });
     // Read directory contents (supports SSH remote)
-    electron_1.ipcMain.handle('fs:readDir', async (_, dirPath, sshRemoteId) => {
+    ipcMain.handle('fs:readDir', async (_, dirPath, sshRemoteId) => {
         // SSH remote: dispatch to remote fs operations
         if (sshRemoteId) {
             const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
@@ -282,14 +327,14 @@ function registerFilesystemHandlers() {
     // turn on a renderer main thread that may be busy rendering a streaming
     // transcript. Doing the walk here keeps it at the ~100ms of real filesystem
     // work it always was. SSH trees have their own batched loader.
-    electron_1.ipcMain.handle('fs:readDirTree', async (_, dirPath, options) => (0, file_tree_walk_1.walkLocalFileTree)(dirPath, options));
+    ipcMain.handle('fs:readDirTree', (0, file_tree_walk_1.createFileTreeRequestHandler)());
     // In-flight cancellable remote reads keyed by renderer-supplied requestId.
     // Lets the renderer SIGTERM the underlying ssh+cat when the user closes
     // the file tab mid-load (e.g. they double-clicked a huge file by mistake).
     const inflightReads = new Map();
     // Read file contents (supports SSH remote, with image base64 encoding).
     // requestId is optional; when present, the read is cancellable via fs:cancelReadFile.
-    electron_1.ipcMain.handle('fs:readFile', async (_, filePath, sshRemoteId, requestId) => {
+    ipcMain.handle('fs:readFile', async (_, filePath, sshRemoteId, requestId) => {
         try {
             // Parquet is binary, columnar, and routinely larger than RAM.
             // Reading it as text would corrupt it and blow up the IPC
@@ -406,7 +451,7 @@ function registerFilesystemHandlers() {
     // bundled into one SSH command. Used by the file explorer to load remote
     // trees in 1-2 round-trips total instead of one per directory.
     // SSH-only: local trees use direct fs recursion in the renderer.
-    electron_1.ipcMain.handle('fs:listTreeRemote', async (_, rootPath, sshRemoteId, options) => {
+    ipcMain.handle('fs:listTreeRemote', async (_, rootPath, sshRemoteId, options) => {
         const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
         if (!sshConfig) {
             throw new Error(`SSH remote not found: ${sshRemoteId}`);
@@ -427,7 +472,7 @@ function registerFilesystemHandlers() {
     // Aborts the SSH child process so we don't waste bandwidth on a file the
     // user already closed. No-op if the requestId is unknown (read may have
     // completed or never started).
-    electron_1.ipcMain.handle('fs:cancelReadFile', (_, requestId) => {
+    ipcMain.handle('fs:cancelReadFile', (_, requestId) => {
         const controller = inflightReads.get(requestId);
         if (controller) {
             controller.abort();
@@ -440,7 +485,7 @@ function registerFilesystemHandlers() {
     // file lands in a temp dir (used by "Open in Default App" for remote binaries);
     // pass an explicit path for the user-chosen "Download File" save location.
     // Returns the absolute path the file was written to.
-    electron_1.ipcMain.handle('fs:downloadRemoteFile', async (_, remotePath, sshRemoteId, localDestPath) => {
+    ipcMain.handle('fs:downloadRemoteFile', async (_, remotePath, sshRemoteId, localDestPath) => {
         const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
         if (!sshConfig) {
             throw new Error(`SSH remote not found: ${sshRemoteId}`);
@@ -455,11 +500,16 @@ function registerFilesystemHandlers() {
             await promises_1.default.mkdir(tempDir, { recursive: true });
             destPath = path_1.default.join(tempDir, path_1.default.basename(remotePath));
         }
+        const writeEval = await securityRuntime.fsGuard.authorizeLocalOp({
+            operation: 'write',
+            targetPath: destPath,
+        });
+        destPath = writeEval.resolvedTarget || destPath;
         await promises_1.default.writeFile(destPath, Buffer.from(result.data ?? '', 'base64'));
         return { success: true, path: destPath };
     });
     // Get file/directory statistics (supports SSH remote)
-    electron_1.ipcMain.handle('fs:stat', async (_, filePath, sshRemoteId) => {
+    ipcMain.handle('fs:stat', async (_, filePath, sshRemoteId) => {
         try {
             // SSH remote: dispatch to remote fs operations
             if (sshRemoteId) {
@@ -517,7 +567,7 @@ function registerFilesystemHandlers() {
     const directorySizeCache = new Map();
     // Calculate total size of a directory recursively
     // Respects the same ignore patterns as loadFileTree
-    electron_1.ipcMain.handle('fs:directorySize', async (_, dirPath, sshRemoteId, ignorePatterns, honorGitignore) => {
+    ipcMain.handle('fs:directorySize', async (_, dirPath, sshRemoteId, ignorePatterns, honorGitignore) => {
         // SSH remote: dispatch to remote fs operations
         if (sshRemoteId) {
             const sshConfig = (0, stores_1.getSshRemoteById)(sshRemoteId);
@@ -583,8 +633,8 @@ function registerFilesystemHandlers() {
             let fileCount = 0;
             let folderCount = 0;
             const calculateSize = async (currentPath, depth = 0) => {
-                // Limit recursion depth to match file tree loading
-                if (depth >= 10)
+                // Allow deep workspace trees up to depth 20 while pruning cycles/redlines
+                if (depth >= 20)
                     return;
                 try {
                     const entries = await promises_1.default.readdir(currentPath, { withFileTypes: true });
@@ -635,7 +685,7 @@ function registerFilesystemHandlers() {
         }
     });
     // Write content to file (supports SSH remote)
-    electron_1.ipcMain.handle('fs:writeFile', async (_, filePath, content, sshRemoteId) => {
+    ipcMain.handle('fs:writeFile', async (_, filePath, content, sshRemoteId) => {
         try {
             // SSH remote: dispatch to remote fs operations
             if (sshRemoteId) {
@@ -662,7 +712,7 @@ function registerFilesystemHandlers() {
     // `data:image/...;base64,...` URL that must be written as raw bytes (the
     // plain `fs:writeFile` handler encodes content as UTF-8, which corrupts
     // binary payloads).
-    electron_1.ipcMain.handle('fs:writeImageFile', async (_, filePath, dataUrl, sshRemoteId) => {
+    ipcMain.handle('fs:writeImageFile', async (_, filePath, dataUrl, sshRemoteId) => {
         try {
             const commaIndex = dataUrl.indexOf(',');
             const base64 = commaIndex >= 0 && dataUrl.startsWith('data:') ? dataUrl.slice(commaIndex + 1) : dataUrl;
@@ -689,7 +739,7 @@ function registerFilesystemHandlers() {
     });
     // Create a directory (supports SSH remote). Recursive so intermediate
     // parents are created as needed.
-    electron_1.ipcMain.handle('fs:mkdir', async (_, dirPath, sshRemoteId) => {
+    ipcMain.handle('fs:mkdir', async (_, dirPath, sshRemoteId) => {
         try {
             // SSH remote: dispatch to remote fs operations
             if (sshRemoteId) {
@@ -712,7 +762,7 @@ function registerFilesystemHandlers() {
         }
     });
     // Rename a file or folder (supports SSH remote)
-    electron_1.ipcMain.handle('fs:rename', async (_, oldPath, newPath, sshRemoteId) => {
+    ipcMain.handle('fs:rename', async (_, oldPath, newPath, sshRemoteId) => {
         try {
             // SSH remote: dispatch to remote fs operations
             if (sshRemoteId) {
@@ -739,7 +789,7 @@ function registerFilesystemHandlers() {
     // source is always a local OS path; the destination is local unless
     // `sshRemoteId` is set, in which case the source is uploaded to the remote
     // host over SSH (the file panel is showing a remote session).
-    electron_1.ipcMain.handle('fs:copyPath', async (_, sourcePath, destPath, options) => {
+    ipcMain.handle('fs:copyPath', async (_, sourcePath, destPath, options) => {
         try {
             const overwrite = options?.overwrite ?? false;
             const sshRemoteId = options?.sshRemoteId;
@@ -766,7 +816,7 @@ function registerFilesystemHandlers() {
         }
     });
     // Delete a file or folder (with recursive option for folders, supports SSH remote)
-    electron_1.ipcMain.handle('fs:delete', async (_, targetPath, options) => {
+    ipcMain.handle('fs:delete', async (_, targetPath, options) => {
         try {
             const sshRemoteId = options?.sshRemoteId;
             // SSH remote: dispatch to remote fs operations
@@ -800,7 +850,7 @@ function registerFilesystemHandlers() {
     // bulk operation (one locked or permission-denied file among many), and the
     // caller needs to know which paths survived so it can report and attribute
     // them rather than losing the whole batch to one bad entry.
-    electron_1.ipcMain.handle('fs:deleteMany', async (_, targetPaths, options) => {
+    ipcMain.handle('fs:deleteMany', async (_, targetPaths, options) => {
         if (!Array.isArray(targetPaths) || targetPaths.length === 0) {
             return { results: [] };
         }
@@ -844,7 +894,7 @@ function registerFilesystemHandlers() {
     // The archive is named after the folder; when that name is taken the next
     // free `-N` suffix is used, so repeated compressions never clobber an
     // existing archive.
-    electron_1.ipcMain.handle('fs:compressFolder', async (_, folderPath, options) => {
+    ipcMain.handle('fs:compressFolder', async (_, folderPath, options) => {
         const sshRemoteId = options?.sshRemoteId;
         const folderName = path_1.default.basename(folderPath.replace(/[\\/]+$/, ''));
         const parentDir = path_1.default.dirname(folderPath.replace(/[\\/]+$/, ''));
@@ -868,7 +918,9 @@ function registerFilesystemHandlers() {
             }
             return { success: true, path: destPath, name: path_1.default.posix.basename(destPath) };
         }
-        const destPath = await resolveUniqueZipPath(path_1.default.join(parentDir, folderName), async (candidate) => (0, fs_1.existsSync)(candidate));
+        const destPath = typeof options?.resolvedDestPath === 'string' && options.resolvedDestPath
+            ? options.resolvedDestPath
+            : await resolveUniqueZipPath(path_1.default.join(parentDir, folderName), async (candidate) => (0, fs_1.existsSync)(candidate));
         await new Promise((resolve, reject) => {
             const output = (0, fs_1.createWriteStream)(destPath);
             const archive = (0, archiver_1.default)('zip', { zlib: { level: 9 } });
@@ -876,15 +928,24 @@ function registerFilesystemHandlers() {
             output.on('error', reject);
             archive.on('error', reject);
             archive.pipe(output);
-            // Nest everything under the folder's own name so unzipping produces a
-            // single folder rather than spraying its contents into the cwd.
-            archive.directory(folderPath, folderName);
-            void archive.finalize();
+            // Traverse safely, excluding symlinks, sensitive files, and hard-redline paths.
+            Promise.resolve()
+                .then(() => appendGuardedDirectoryEntries(archive, folderPath, folderName, securityRuntime))
+                .then(() => void archive.finalize())
+                .catch((err) => {
+                try {
+                    archive.abort();
+                }
+                catch {
+                    // Ignore abort cleanup error
+                }
+                reject(err);
+            });
         });
         return { success: true, path: destPath, name: path_1.default.basename(destPath) };
     });
     // Count items in a directory (for delete confirmation, supports SSH remote)
-    electron_1.ipcMain.handle('fs:countItems', async (_, dirPath, sshRemoteId) => {
+    ipcMain.handle('fs:countItems', async (_, dirPath, sshRemoteId) => {
         try {
             // SSH remote: dispatch to remote fs operations
             if (sshRemoteId) {
@@ -925,7 +986,7 @@ function registerFilesystemHandlers() {
     });
     // Fetch image from URL and return as base64 data URL (avoids CORS issues)
     // Only allows http/https and blocks requests to private/internal networks (SSRF protection)
-    electron_1.ipcMain.handle('fs:fetchImageAsBase64', async (_, url) => {
+    ipcMain.handle('fs:fetchImageAsBase64', async (_, url) => {
         try {
             // Validate URL and enforce protocol whitelist
             let parsed;
@@ -974,7 +1035,7 @@ function registerFilesystemHandlers() {
     // filter to existing paths so a stale/racing path can't make startDrag throw.
     // Fire-and-forget (`ipcMain.on`) so it attaches to the live drag gesture with
     // minimal latency.
-    electron_1.ipcMain.on('fs:startDragOut', (event, paths) => {
+    ipcMain.on('fs:startDragOut', (event, paths) => {
         try {
             if (!Array.isArray(paths))
                 return;

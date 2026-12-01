@@ -25,7 +25,7 @@ const electron_1 = require("electron");
 const electron_store_1 = __importDefault(require("electron-store"));
 const corrupt_store_recovery_1 = require("./corrupt-store-recovery");
 const defaults_1 = require("./defaults");
-const utils_1 = require("./utils");
+const syncPath_1 = require("../../shared/syncPath");
 const multi_window_state_1 = require("./migrations/multi-window-state");
 const window_state_persistence_1 = require("../window-state-persistence");
 const write_tracker_1 = require("./write-tracker");
@@ -76,7 +76,7 @@ function initializeStores(options) {
         deserialize: deserializeStoreJson('maestro-bootstrap', userDataPath),
     });
     // 2. Determine sync path
-    _syncPath = (0, utils_1.getCustomSyncPath)(_bootstrapStore) || userDataPath;
+    _syncPath = (0, syncPath_1.resolveStoredSyncPath)(_bootstrapStore.get('customSyncPath'), undefined, true) || userDataPath;
     // Log paths for debugging
     console.log(`[STARTUP] userData path: ${userDataPath}`);
     console.log(`[STARTUP] syncPath (sessions/settings): ${_syncPath}`);

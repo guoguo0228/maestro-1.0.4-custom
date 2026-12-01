@@ -69,7 +69,7 @@ staging_f1/
 ## 测试
 
 ```powershell
-cd D:\Codex\Maestro-Workspace\maestro_104_custom\staging_f1
+cd .\staging_f1
 node --test test                 # 49 个后端单测
 node --test integration          # 36 个集成/渲染/主题冒烟测试（读取 work/）
 

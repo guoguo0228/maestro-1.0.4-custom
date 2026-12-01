@@ -80,7 +80,7 @@ function desktopOpenAI(home) {
         profile.models = route.models.map((m) => fields(m, ['id', 'name', 'input', 'contextWindow', 'maxTokens', 'reasoningEfforts']));
     return profile;
 }
-function dshPatch(mode, openai, home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')) {
+function dshPatch(mode, openai = false, home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')) {
     const route = openai ? desktopOpenAI(home) : undefined;
     const digest = (0, crypto_1.createHash)('sha256')
         .update(JSON.stringify(route ?? null))
@@ -102,15 +102,24 @@ function dshPatch(mode, openai, home = process.env.DSH_HOME || path.join(os.home
             catch { }
         });
     }
-    const plugin = JSON.stringify(path.join(scratch, mode + '.mjs').replace(/\\/g, '/'));
-    let body = '- id: headless-runner\n  disabled: true\n- insert:\n    - id: maestro-dsh-' +
-        mode +
-        '\n      name: ' +
-        plugin +
-        '\n';
-    if (mode === 'run')
-        body +=
-            '      inject: [headlessStartup]\n      config:\n        task: !!js ctx.headlessStartup.task\n        sessionId: !!js ctx.headlessStartup.sessionId\n        json: !!js ctx.headlessStartup.json\n';
+    let body;
+    if (mode === 'moderator') {
+        // Maestro schedules each moderator turn. A Harness goal would enqueue another
+        // turn while its one-shot runner is finalizing the requested reply.
+        body = '- id: goal-round-driver\n  disabled: true\n- id: tool-goal\n  disabled: true\n';
+    }
+    else {
+        const plugin = JSON.stringify(path.join(scratch, mode + '.mjs').replace(/\\/g, '/'));
+        body =
+            '- id: headless-runner\n  disabled: true\n- insert:\n    - id: maestro-dsh-' +
+                mode +
+                '\n      name: ' +
+                plugin +
+                '\n';
+        if (mode === 'run')
+            body +=
+                '      inject: [headlessStartup]\n      config:\n        task: !!js ctx.headlessStartup.task\n        sessionId: !!js ctx.headlessStartup.sessionId\n        json: !!js ctx.headlessStartup.json\n';
+    }
     if (route)
         body +=
             '- id: credentials\n  disabled: false\n- id: llm-pi-ai\n  config: ' +

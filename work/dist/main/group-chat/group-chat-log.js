@@ -106,7 +106,7 @@ function unescapeContent(escaped) {
  * @param readOnly - Optional flag indicating read-only mode
  * @param imageFilenames - Optional array of saved image filenames (not data URLs)
  */
-async function appendToLog(logPath, from, content, readOnly, imageFilenames) {
+async function appendToLog(logPath, from, content, readOnly, imageFilenames, turn = {}) {
     const timestamp = new Date().toISOString();
     const escapedContent = escapeContent(content);
     // Format: TIMESTAMP|FROM|CONTENT[|readOnly][|images:file1,file2,...]
@@ -117,6 +117,8 @@ async function appendToLog(logPath, from, content, readOnly, imageFilenames) {
     if (imageFilenames && imageFilenames.length > 0) {
         line += `|images:${imageFilenames.join(',')}`;
     }
+    if (turn.messageId) line += '|messageId:' + encodeURIComponent(turn.messageId);
+    if (['standard', 'readonly', 'full'].includes(turn.permissionMode)) line += '|mode:' + turn.permissionMode;
     line += '\n';
     // Ensure directory exists
     await fs.mkdir(path.dirname(logPath), { recursive: true });
@@ -140,10 +142,10 @@ async function readLog(logPath) {
         for (const line of lines) {
             // Find unescaped pipes to split the line
             const pipeIndices = [];
+            let backslashes = 0;
             for (let i = 0; i < line.length; i++) {
-                if (line[i] === '|' && (i === 0 || line[i - 1] !== '\\')) {
-                    pipeIndices.push(i);
-                }
+                if (line[i] === '|' && backslashes % 2 === 0) pipeIndices.push(i);
+                backslashes = line[i] === '\\' ? backslashes + 1 : 0;
             }
             // Need at least 2 pipes for TIMESTAMP|FROM|CONTENT
             if (pipeIndices.length >= 2) {
@@ -152,14 +154,18 @@ async function readLog(logPath) {
                 // Parse optional trailing fields (readOnly, images:...)
                 let escapedContent;
                 let readOnly = false;
-                let imageFilenames;
+                let imageFilenames, messageId, permissionMode;
                 if (pipeIndices.length >= 3) {
                     escapedContent = line.substring(pipeIndices[1] + 1, pipeIndices[2]);
                     // Parse remaining fields after content
                     for (let fi = 2; fi < pipeIndices.length; fi++) {
                         const nextEnd = fi + 1 < pipeIndices.length ? pipeIndices[fi + 1] : line.length;
                         const field = line.substring(pipeIndices[fi] + 1, nextEnd);
-                        if (field === 'readOnly') {
+                        if (field.startsWith('messageId:')) {
+                            try { messageId = decodeURIComponent(field.slice(10)); } catch { /* legacy or malformed marker */ }
+                        } else if (/^mode:(standard|full|readonly)$/.test(field)) {
+                            permissionMode = field.slice(5);
+                        } else if (field === 'readOnly') {
                             readOnly = true;
                         }
                         else if (field.startsWith('images:')) {
@@ -170,7 +176,7 @@ async function readLog(logPath) {
                     // This handles the edge case of the last field
                     if (pipeIndices.length === 3) {
                         const trailingField = line.substring(pipeIndices[2] + 1);
-                        if (trailingField !== 'readOnly' && !trailingField.startsWith('images:')) {
+                        if (trailingField !== 'readOnly' && !trailingField.startsWith('images:') && !messageId && !permissionMode) {
                             // Not a known flag - re-parse as content extending to end
                             escapedContent = line.substring(pipeIndices[1] + 1);
                             readOnly = false;
@@ -185,6 +191,7 @@ async function readLog(logPath) {
                     timestamp,
                     from,
                     content: unescapeContent(escapedContent),
+                    ...(messageId && { messageId }), ...(permissionMode && { permissionMode }),
                     ...(readOnly && { readOnly: true }),
                     ...(imageFilenames && imageFilenames.length > 0 && { images: imageFilenames }),
                 });

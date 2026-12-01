@@ -156,13 +156,17 @@ async function spawnGroupChatAgent(config) {
     if (config.workspacePath && !sshRemoteConfig?.enabled)
         await (0, group_chat_storage_1.validateGroupWorkspace)(config.workspacePath);
     config.signal?.throwIfAborted();
-    const spawnResult = processManager.spawn({
+    const spawnResult = await processManager.spawn({
         sessionId,
         toolType: agentId,
         cwd: spawnCwd,
         command: spawnCommand,
         args: spawnArgs,
         readOnlyMode,
+        permissionMode: config.permissionMode ?? (readOnlyMode ? 'readonly' : 'standard'),
+        grantSessionId: config.grantSessionId,
+        sessionAdditionalDirectories: config.additionalDirectories,
+        yoloMode: config.permissionMode === 'full',
         prompt: spawnPrompt,
         contextWindow: (0, agent_args_1.getContextWindowValue)(agent, agentConfigValues ?? {}),
         customEnvVars: spawnEnvVars,

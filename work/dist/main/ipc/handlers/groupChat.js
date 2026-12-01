@@ -80,10 +80,11 @@ const sentry_1 = require("../../utils/sentry");
 const modelTiers_1 = require("../../../shared/modelTiers");
 const claudeTokenMode_1 = require("../../../shared/claudeTokenMode");
 const LOG_CONTEXT = '[GroupChat]';
+
 const areGroupChatProviderProcessesDisabled = () => process.env.MAESTRO_DISABLE_GROUP_CHAT_PROVIDERS === '1';
 const assertGroupChatProviderProcessesEnabled = () => {
     if (areGroupChatProviderProcessesDisabled()) {
-        throw new Error('Group Chat provider processes are disabled for this load demo');
+        throw Object.assign(new Error('Group Chat provider processes are disabled for this load demo'), {code: 'GROUP_CHAT_UNAVAILABLE'});
     }
 };
 /**
@@ -250,7 +251,8 @@ function registerGroupChatHandlers(deps) {
             requireIdleParticipants: requireIdleParticipants !== false,
         });
         const ids = initialParticipantIds === undefined ? [] : membership.sourceIds(initialParticipantIds);
-        const chat = await (0, group_chat_storage_1.createGroupChat)(name, moderatorAgentId, moderatorConfig, requireIdleParticipants, ...(workspacePath === undefined ? [] : [workspacePath]));
+        const allowModeratorDirectEdits = moderatorConfig?.allowModeratorDirectEdits === true;
+        const chat = await (0, group_chat_storage_1.createGroupChat)(name, moderatorAgentId, moderatorConfig, requireIdleParticipants, workspacePath, allowModeratorDirectEdits);
         if (ids.length) {
             const { chat: updated, report } = await roomSetup.enqueue(chat.id, () => membership.addSelected(chat, ids, roster));
             return { ...updated, initialParticipantResult: report };
@@ -334,11 +336,17 @@ function registerGroupChatHandlers(deps) {
             await (0, group_chat_moderator_1.killModerator)(id, processManager ?? undefined);
         }
         // Update the group chat
+        const directEdits = updates.allowModeratorDirectEdits !== undefined
+            ? updates.allowModeratorDirectEdits === true
+            : (updates.moderatorConfig && typeof updates.moderatorConfig.allowModeratorDirectEdits === 'boolean'
+                ? updates.moderatorConfig.allowModeratorDirectEdits
+                : undefined);
         const updated = await (0, group_chat_storage_1.updateGroupChat)(id, {
             ...(updates.name !== undefined ? { name: updates.name } : {}),
             ...(updates.moderatorAgentId !== undefined ? { moderatorAgentId: updates.moderatorAgentId } : {}),
             ...('moderatorConfig' in updates ? { moderatorConfig: updates.moderatorConfig } : {}),
             ...(updates.workspacePath !== undefined ? { workspacePath: updates.workspacePath } : {}),
+            ...(directEdits !== undefined ? { allowModeratorDirectEdits: directEdits } : {}),
             // Only written when the caller actually stated it: `updateGroupChat`
             // spreads its updates, so an explicit `undefined` would erase the
             // stored choice and silently fall back to the default.
@@ -450,8 +458,16 @@ function registerGroupChatHandlers(deps) {
      * `withIpcErrorLogging`, and the queue drainer does its own catching so it can
      * keep the item and warn the user rather than dropping it silently.
      */
-    const sendUserMessageToModerator = async (id, message, images, readOnly) => roomSetup.enqueue(id, async () => {
+    const newMessageMode = (readOnly, mode) => {
+        if (mode === undefined && readOnly === undefined) {
+            return require('../../security/runtime').getSecurityRuntime().getPolicy().defaultPermissionMode === 'full' ? 'full' : 'standard';
+        }
+        return group_chat_queue_1.resolveGroupChatMode(readOnly, mode);
+    };
+    const sendUserMessageToModerator = async (id, message, images, readOnly, permissionMode, messageId) => roomSetup.enqueue(id, async () => {
         assertGroupChatProviderProcessesEnabled();
+        permissionMode = newMessageMode(readOnly, permissionMode);
+        readOnly = permissionMode === 'readonly';
         logger_1.logger.info(`[GroupChat:Debug] ========== USER MESSAGE RECEIVED ==========`);
         logger_1.logger.info(`[GroupChat:Debug] Group Chat ID: ${id}`);
         logger_1.logger.info(`[GroupChat:Debug] Message: "${message.substring(0, 200)}${message.length > 200 ? '...' : ''}"`);
@@ -459,20 +475,20 @@ function registerGroupChatHandlers(deps) {
         logger_1.logger.info(`[GroupChat:Debug] Images: ${images?.length ?? 0}`);
         const processManager = getProcessManager();
         const agentDetector = getAgentDetector();
+        const chat = await (0, group_chat_storage_1.loadGroupChat)(id);
+        if (!chat || !processManager || !agentDetector)
+            throw Object.assign(new Error(!chat ? 'Group chat not found: ' + id : '群聊进程服务尚未就绪。'), {code:'GROUP_CHAT_UNAVAILABLE'});
         logger_1.logger.info(`[GroupChat:Debug] Process manager available: ${!!processManager}`);
         logger_1.logger.info(`[GroupChat:Debug] Agent detector available: ${!!agentDetector}`);
         // Auto-restart moderator if it exited (e.g., after completing a turn)
         if (!(0, group_chat_moderator_1.isModeratorActive)(id) && processManager) {
             logger_1.logger.info(`[GroupChat:Debug] Moderator not active, auto-restarting...`);
-            const chat = await (0, group_chat_storage_1.loadGroupChat)(id);
-            if (!chat) {
-                throw new Error(`Group chat not found: ${id}`);
-            }
             await (0, group_chat_moderator_1.spawnModerator)(chat, processManager);
             logger_1.logger.info(`[GroupChat:Debug] Moderator auto-restarted`);
         }
         // Route through the user message router which handles logging and forwarding
-        await (0, group_chat_router_1.routeUserMessage)(id, message, processManager ?? undefined, agentDetector ?? undefined, readOnly, images);
+        await (0, group_chat_router_1.routeUserMessage)(id, message, processManager ?? undefined, agentDetector ?? undefined,
+            readOnly, images, undefined, undefined, permissionMode, messageId);
         logger_1.logger.info(`[GroupChat:Debug] User message routed to moderator`);
         logger_1.logger.info(`[GroupChat:Debug] ===========================================`);
         logger_1.logger.debug(`Sent message to moderator in ${id}`, LOG_CONTEXT, {
@@ -482,8 +498,8 @@ function registerGroupChatHandlers(deps) {
         });
     });
     // Send a message to the moderator
-    electron_1.ipcMain.handle('groupChat:sendToModerator', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('sendToModerator'), async (id, message, images, readOnly) => {
-        await sendUserMessageToModerator(id, message, images, readOnly);
+    electron_1.ipcMain.handle('groupChat:sendToModerator', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('sendToModerator'), async (id, message, images, readOnly, launchRequest, permissionMode) => {
+        return sendUserMessageToModerator(id, message, images, readOnly, permissionMode);
     }));
     // =====================================================================
     // Execution queue
@@ -501,15 +517,20 @@ function registerGroupChatHandlers(deps) {
      * directly while items are already waiting - so the newest message reaches
      * the moderator ahead of older ones.
      */
-    electron_1.ipcMain.handle('groupChat:submitMessage', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('submitMessage'), async (id, item) => {
+    const submitQueueItem = (method, id, item) => {
+        const { launchRequest, sending, failed, failureReason, deliveryUncertain, ...queued } = item;
+        return method(id, { ...queued, permissionMode: newMessageMode(queued.readOnlyMode, queued.permissionMode) });
+    };
+    electron_1.ipcMain.handle('groupChat:submitMessage', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('submitMessage'), async (id, item, launchRequest) => {
         assertGroupChatProviderProcessesEnabled();
-        return (0, group_chat_queue_1.submitMessage)(id, item);
+        return submitQueueItem(group_chat_queue_1.submitMessage, id, item, launchRequest);
     }));
     electron_1.ipcMain.handle('groupChat:getQueue', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('getQueue'), async (id) => (0, group_chat_queue_1.getQueue)(id)));
-    electron_1.ipcMain.handle('groupChat:queueAdd', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('queueAdd'), async (id, item) => (0, group_chat_queue_1.addToQueue)(id, item)));
+    electron_1.ipcMain.handle('groupChat:queueAdd', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('queueAdd'), async (id, item, launchRequest) =>
+        submitQueueItem(group_chat_queue_1.addToQueue, id, item, launchRequest)));
     electron_1.ipcMain.handle('groupChat:queueRemove', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('queueRemove'), async (id, itemId) => (0, group_chat_queue_1.removeFromQueue)(id, itemId)));
     electron_1.ipcMain.handle('groupChat:queueReorder', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('queueReorder'), async (id, itemId, toIndex) => (0, group_chat_queue_1.reorderQueue)(id, itemId, toIndex)));
-    electron_1.ipcMain.handle('groupChat:queueResume', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('queueResume'), async (id) => (0, group_chat_queue_1.resumeQueueFor)(id)));
+    electron_1.ipcMain.handle('groupChat:queueResume', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('queueResume'), async (id, itemId) => (0, group_chat_queue_1.resumeQueueFor)(id, itemId)));
     // Stop the moderator for a group chat
     electron_1.ipcMain.handle('groupChat:stopModerator', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('stopModerator'), async (id) => {
         const processManager = getProcessManager();
@@ -920,8 +941,8 @@ Respond with ONLY the summary text, no additional commentary.`;
      * Called when the moderator issues !autorun @AgentName so the renderer can
      * start a proper batch run through useBatchProcessor for full UI feedback.
      */
-    exports.groupChatEmitters.emitAutoRunTriggered = (groupChatId, participantName, filename) => {
-        safeSend('groupChat:autoRunTriggered', groupChatId, participantName, filename);
+    exports.groupChatEmitters.emitAutoRunTriggered = (groupChatId, participantName, filename, permissionMode) => {
+        safeSend('groupChat:autoRunTriggered', groupChatId, participantName, filename, permissionMode);
     };
     /**
      * Tell the renderer to force-complete the batch run for an autorun participant.

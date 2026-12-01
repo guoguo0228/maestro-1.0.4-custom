@@ -155,6 +155,18 @@ function sanitizeChatName(name) {
         .slice(0, 255) || 'Untitled Chat'); // Limit length, fallback if empty
 }
 /**
+ * Resolve the per-room moderator write policy. The explicit argument wins,
+ * then the legacy moderatorConfig location, then the safe default (false).
+ */
+function resolveAllowModeratorDirectEdits(explicit, moderatorConfig) {
+    if (typeof explicit === 'boolean')
+        return explicit;
+    if (moderatorConfig && typeof moderatorConfig.allowModeratorDirectEdits === 'boolean') {
+        return moderatorConfig.allowModeratorDirectEdits;
+    }
+    return false;
+}
+/**
  * Creates a new group chat with the specified name and moderator agent.
  *
  * @param name - Display name for the group chat
@@ -163,7 +175,7 @@ function sanitizeChatName(name) {
  * @returns The created GroupChat object
  * @throws Error if moderatorAgentId is not a valid agent ID
  */
-async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireIdleParticipants, workspacePath) {
+async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireIdleParticipants, workspacePath, allowModeratorDirectEdits) {
     // Validate agent ID supports group chat moderation
     if (!(0, capabilities_1.hasCapability)(moderatorAgentId, 'supportsGroupChatModeration')) {
         throw new Error(`Invalid moderator agent ID: ${moderatorAgentId}. Agent does not support group chat moderation.`);
@@ -171,6 +183,7 @@ async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireI
     // Sanitize the chat name
     const sanitizedName = sanitizeChatName(name);
     const workspace = await validateGroupWorkspace(workspacePath);
+    const directEdits = resolveAllowModeratorDirectEdits(allowModeratorDirectEdits, moderatorConfig);
     const id = (0, uuid_1.v4)();
     const now = Date.now();
     const chatDir = getGroupChatDir(id);
@@ -197,6 +210,10 @@ async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireI
         // Persisted explicitly (rather than left undefined) so the chat's own record
         // states the choice the user made at creation time.
         requireIdleParticipants: requireIdleParticipants !== false,
+        // Default false: the moderator is read-only unless the room explicitly
+        // opts into direct edits. This is intentionally top-level metadata so
+        // every route (desktop, CLI, group-chat router) reads one source.
+        allowModeratorDirectEdits: directEdits,
     };
     // Write metadata (atomic: write tmp then rename)
     const metadataPath = getMetadataPath(id);
@@ -232,6 +249,9 @@ async function loadGroupChat(id) {
             ...chat,
             logPath: typeof chat.logPath === 'string' && chat.logPath ? chat.logPath : getLogPath(id),
             imagesDir: typeof chat.imagesDir === 'string' && chat.imagesDir ? chat.imagesDir : getImagesDir(id),
+            // Old metadata predates this field; default to the safe read-only
+            // moderator behavior rather than leaving callers with undefined.
+            allowModeratorDirectEdits: chat.allowModeratorDirectEdits === true,
         };
     }
     catch (error) {
@@ -315,9 +335,15 @@ function updateGroupChat(id, updates) {
         if (!chat) {
             throw new Error(`Group chat not found: ${id}`);
         }
+        const directEdits = typeof updates.allowModeratorDirectEdits === 'boolean'
+            ? updates.allowModeratorDirectEdits
+            : (updates.moderatorConfig && typeof updates.moderatorConfig.allowModeratorDirectEdits === 'boolean'
+                ? updates.moderatorConfig.allowModeratorDirectEdits
+                : undefined);
         const updated = {
             ...chat,
             ...updates,
+            ...(directEdits !== undefined ? { allowModeratorDirectEdits: directEdits } : {}),
             // Keep renames consistent with creation: normalize the display name.
             ...(updates.name !== undefined ? { name: sanitizeChatName(updates.name) } : {}),
             updatedAt: Date.now(),

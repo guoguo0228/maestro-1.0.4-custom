@@ -2,10 +2,12 @@
 // src/main/process-manager/ProcessManager.ts
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ProcessManager = void 0;
+exports.stopOwned = void 0;
 const events_1 = require("events");
 const child_process_1 = require("child_process");
 const PtySpawner_1 = require("./spawners/PtySpawner");
 const ChildProcessSpawner_1 = require("./spawners/ChildProcessSpawner");
+Object.defineProperty(exports, "stopOwned", { enumerable: true, get: function () { return ChildProcessSpawner_1.stopOwned; } });
 const OpencodeServerSpawner_1 = require("./spawners/OpencodeServerSpawner");
 const DataBufferManager_1 = require("./handlers/DataBufferManager");
 const StdoutHandler_1 = require("./handlers/StdoutHandler");
@@ -58,35 +60,17 @@ class ProcessManager extends events_1.EventEmitter {
         this.sshCommandRunner = new SshCommandRunner_1.SshCommandRunner(this);
     }
     /**
-     * Spawn a new process for a session.
-     *
-     * Live AI processes own their sessionId until they exit. Terminal processes
-     * retain replacement semantics so shell restarts continue to work.
+     * Validate cwd, reclaim stale entries / reject duplicate live AI turns, and
+     * attach coworking env overrides (shared between `spawn` and `spawnHeadless`).
      */
-    spawn(config) {
-        // Expand a leading `~` in the working directory before spawning. node-pty
-        // and child_process hand `cwd` straight to the OS, which - unlike a shell -
-        // does not expand `~`. A session whose cwd is persisted as `~/project` (or
-        // bare `~`) would otherwise make the child's chdir() fail, leaving the shell
-        // in an invalid/unreadable directory. On macOS that surfaces on every shell
-        // startup as `Error: The current working directory must be readable to
-        // <user> to run brew`. The spawned process is always local (even the SSH
-        // client runs locally, with the remote `cd` injected into its args), so a
-        // literal `~` cwd is never intentional here. See issue #1173.
+    _prepareSpawnSession(rawConfig) {
+        let config = rawConfig;
         if (config.cwd) {
             const expandedCwd = (0, pathUtils_1.expandTilde)(config.cwd);
             if (expandedCwd !== config.cwd) {
                 config = { ...config, cwd: expandedCwd };
             }
         }
-        // Refuse a working directory that is not there, rather than handing it to
-        // the OS. node-pty's Windows path throws ERROR_DIRECTORY asynchronously
-        // from a callback nothing can catch, which crashes the main process and
-        // leaves the caller retrying - see utils/spawnCwd.ts for the full trace.
-        //
-        // Failing is the right answer rather than falling back to the home
-        // directory: an agent silently pointed at the wrong tree would read and
-        // edit files nobody asked it to.
         const cwdProblem = (0, spawnCwd_1.unusableCwdReason)(config.cwd);
         if (cwdProblem) {
             logger_1.logger.error(`[ProcessManager] Refusing to spawn: ${cwdProblem}`, 'ProcessManager', {
@@ -102,14 +86,8 @@ class ProcessManager extends events_1.EventEmitter {
                 sessionId: config.sessionId,
                 timestamp: Date.now(),
             });
-            return { pid: -1, success: false };
+            return { errorResult: { pid: -1, success: false } };
         }
-        // Never replace an AI process while it still owns the session entry. Node's
-        // `exit` event can set exitCode before `close` drains stdout, so exitCode is
-        // not enough to prove that the final response has been reconciled. The exit
-        // handler removes the entry before emitting `exit`, which lets replay flows
-        // start the next process without racing the old process's trailing output.
-        // Terminals intentionally keep their existing restart behavior.
         const existing = this.processes.get(config.sessionId);
         if (existing) {
             const childProcessRunning = existing.childProcess !== undefined &&
@@ -120,24 +98,6 @@ class ProcessManager extends events_1.EventEmitter {
                 existing.ptyProcess !== undefined ||
                 existing.sdkController !== undefined;
             if (!existing.isTerminal) {
-                // An agent entry is only ever removed by the exit handler, so an entry
-                // that is still here while its OS process is gone means `close` never
-                // arrived and never will (reported after the machine idled for hours:
-                // the child died without us seeing the event). Left alone, that entry
-                // owns the session id forever and every later turn throws, with no way
-                // back short of restarting the app. See issue #1339.
-                //
-                // The reconciliation is deliberately narrow so it cannot reopen the
-                // lost-response race from #1249. There, node HAD seen the child exit
-                // (`exitCode` is set) while `close` was still draining trailing stdout
-                // microseconds later, so anything node knows has exited stays refused.
-                // We only reclaim the opposite state: node still believes the child is
-                // running, yet the OS says the PID is gone. The two are disjoint, so
-                // the drain window keeps its protection.
-                //
-                // SDK-backed turns have no OS child of their own, so a liveness probe
-                // would be meaningless (and could match an unrelated recycled PID);
-                // they keep the strict refusal.
                 const nodeObservedExit = existing.childProcess !== undefined && !childProcessRunning;
                 const isStaleEntry = !nodeObservedExit && existing.sdkController === undefined && !(0, childProcessInfo_1.isPidAlive)(existing.pid);
                 if (!isStaleEntry) {
@@ -155,9 +115,6 @@ class ProcessManager extends events_1.EventEmitter {
                     existingToolType: existing.toolType,
                     requestedToolType: config.toolType,
                 });
-                // Drop the dead entry and let the spawn below take the session id. No
-                // kill() here: there is no process left to signal, and kill() would
-                // emit a spurious exit for a turn that ended long ago.
                 this.processes.delete(config.sessionId);
             }
             else if (existingProcessRunning) {
@@ -171,39 +128,7 @@ class ProcessManager extends events_1.EventEmitter {
                 this.processes.delete(config.sessionId);
             }
         }
-        // Decide the OpenCode SDK-serve path on the RAW config, before any coworking
-        // env injection. The serve transport uses a single, process-wide `opencode
-        // serve` keyed by an env fingerprint (OpencodeServerManager.buildServerKey);
-        // injecting the per-session MAESTRO_COWORKING_SESSION_ID here would fingerprint
-        // into a distinct server per session, fragmenting the shared server. Coworking
-        // over the serve transport needs a per-request mechanism (tracked follow-up),
-        // so we skip injection on this path. The coworking bridge fails closed for the
-        // resulting env-less MCP subprocess (its parent is the shared serve PID, not a
-        // tracked agent CLI), so the tools are cleanly unavailable, never mis-scoped.
-        if (this.shouldUseOpencodeServer(config)) {
-            return this.opencodeServerSpawner.spawn(config);
-        }
-        // Inject the *owning Maestro session id* into the agent CLI's env so the
-        // coworking MCP subprocess (spawned by the agent's MCP client, inheriting
-        // parent env) can announce the correct caller key to the bridge. We must
-        // strip the `-ai-{tabId}[-fp-{ts}]` composite suffix that ProcessManager
-        // uses for AI-tab spawns, because the registry pushes terminal records
-        // keyed by the bare Session.id from the renderer. Without this, the
-        // bridge handshake binds to a session id that never has records in the
-        // registry → `list_terminals` returns [] for the caller's own session.
-        // Terminals don't run MCP clients, so we skip them. Spawn-callers can
-        // override by passing the var explicitly in customEnvVars.
-        //
-        // We ALSO inject the owning window's bridge socket path
-        // (MAESTRO_COWORKING_SOCKET_OVERRIDE). The socket baked into the shared
-        // user-level MCP config is a single global value (last install wins), so
-        // with multiple windows open an agent could dial the wrong window's bridge.
-        // This override is recomputed per spawn from THIS window's userData and the
-        // MCP server script prefers it, so env-propagating CLIs (Claude Code,
-        // OpenCode) bind to the window that spawned them and self-heal when the
-        // config socket is stale. Codex does not propagate env and falls back to the
-        // config socket (single-window).
-        const configWithCoworkingSession = config.toolType === 'terminal'
+        const preparedConfig = config.toolType === 'terminal'
             ? config
             : {
                 ...config,
@@ -213,21 +138,67 @@ class ProcessManager extends events_1.EventEmitter {
                     ...(config.customEnvVars ?? {}),
                 },
             };
+        return { config: preparedConfig };
+    }
+
+    /**
+     * Spawn a new process for a session.
+     *
+     * Live AI processes own their sessionId until they exit. Terminal processes
+     * retain replacement semantics so shell restarts continue to work.
+     */
+    spawn(config) {
+        const prepared = this._prepareSpawnSession(config);
+        if (prepared.errorResult) {
+            return prepared.errorResult;
+        }
+        const configWithCoworkingSession = prepared.config;
+        if (this.shouldUseOpencodeServer(configWithCoworkingSession)) {
+            return this.opencodeServerSpawner.spawn(configWithCoworkingSession);
+        }
         const usePty = this.shouldUsePty(configWithCoworkingSession);
         const result = usePty
             ? this.ptySpawner.spawn(configWithCoworkingSession)
             : this.childProcessSpawner.spawn(configWithCoworkingSession);
-        // Emit a spawn event AFTER the spawner returns so the agent-run capture
-        // service only records a running run for a process that actually started
-        // (symmetric with the 'exit' seam; no orphan on spawn failure). Guarded:
-        // a capture listener throwing must never break spawning.
         try {
-            this.emit('spawn', config);
+            this.emit('spawn', configWithCoworkingSession);
         }
         catch {
             // Capture is best-effort; never let it break process spawning.
         }
         return result;
+    }
+
+    /**
+     * Spawn a headless, shell-free child process controlled by a caller watchdog.
+     * Preserves `processes` map tracking, generation guards, and `data`/`stderr`/`exit` events.
+     */
+    spawnHeadless(config, startWithWatchdog) {
+        if (typeof startWithWatchdog !== 'function') {
+            throw new TypeError('spawnHeadless requires a startWithWatchdog callback');
+        }
+        const prepared = this._prepareSpawnSession({ ...config, requiresPty: false, runInShell: false });
+        if (prepared.errorResult) {
+            return prepared.errorResult;
+        }
+        const headlessConfig = { ...prepared.config, requiresPty: false, runInShell: false };
+        const result = this.childProcessSpawner.spawnHeadless(headlessConfig, startWithWatchdog);
+        if (result && result.success) {
+            try {
+                this.emit('spawn', headlessConfig);
+            }
+            catch {
+                // Best-effort event emission
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Synchronously terminate a process tree owned by `child` (parent + descendants).
+     */
+    stopOwned(child, reason) {
+        return this.childProcessSpawner.stopOwned(child, reason);
     }
     shouldUsePty(config) {
         const { toolType, requiresPty, prompt } = config;

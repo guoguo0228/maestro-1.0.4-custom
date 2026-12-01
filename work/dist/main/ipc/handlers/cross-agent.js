@@ -116,6 +116,8 @@ function registerCrossAgentHandlers(deps) {
             targetSessionId: payload.targetSessionId,
             targetTabId: payload.targetTabId,
             resumeAgentSessionId: payload.resumeAgentSessionId,
+            reconfirmation: payload.reconfirmation,
+            ...require('../../security/local-managed-launch').requestedLaunchProtection(payload),
             userPrompt: payload.userPrompt,
             transcript: payload.transcript,
             strategy: payload.strategy,
@@ -134,11 +136,11 @@ function registerCrossAgentHandlers(deps) {
             transcriptEntries: payload.transcript.length,
             writable,
         });
-        // Fire-and-forget: startCrossAgentRequest resolves once the spawn is
-        // initiated; response chunks arrive over time via onChunk. Any error
-        // during dispatch is surfaced as a terminal error chunk (either by the
-        // router or the catch below), never thrown back to the renderer.
-        void (0, cross_agent_router_1.startCrossAgentRequest)(request, {
+        // Return a challenge through invoke, before any consult tab or stream is started.
+        // Once admitted, release the request id immediately and continue streaming as before.
+        let acknowledge;
+        const ready = new Promise(resolve => { acknowledge = () => resolve({ requestId }); });
+        const dispatch = (0, cross_agent_router_1.startCrossAgentRequest)(request, {
             processManager,
             agentDetector,
             sshStore,
@@ -146,8 +148,9 @@ function registerCrossAgentHandlers(deps) {
             getAgentConfig,
             getCustomEnvVars,
             writable,
+            onDispatchReady: acknowledge,
             onChunk: (chunk) => safeSend('cross-agent:chunk', chunk),
-        }).catch((err) => {
+        }).then(refusal => refusal ?? { requestId }).catch((err) => {
             logger_1.logger.error(`${LOG_CONTEXT} Cross-agent dispatch failed`, LOG_CONTEXT, {
                 requestId,
                 error: err instanceof Error ? err.message : String(err),
@@ -166,8 +169,9 @@ function registerCrossAgentHandlers(deps) {
                 error: err instanceof Error ? err.message : String(err),
             };
             safeSend('cross-agent:chunk', errorChunk);
+            return { requestId };
         });
-        return { requestId };
+        return Promise.race([ready, dispatch]);
     }));
     electron_1.ipcMain.handle('cross-agent:cancel', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('cancel'), async (payload) => {
         // Stop in the source agent must reach every agent its turn fanned out to,

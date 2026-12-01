@@ -5,13 +5,13 @@
   "version": "2.2.0",
   "bundleVersion": "1.0.1",
   "builtAt": "2026-11-28T12:55:52.2005611+08:00",
-  "source": "D:\\Codex\\tools\\solidworks-automation-v2.2.0",
+  "source": "solidworks-automation-v2.2.0",
   "entry": "mcp-server/server.py",
   "requirements": "mcp-server/requirements.txt",
   "fullRequirements": "requirements.txt",
   "platform": "win32",
   "fileCount": 122,
-  "totalBytes": 1815077.0,
+  "totalBytes": 1815049,
   "excluded": [
     ".git",
     ".github",
@@ -170,8 +170,8 @@
     },
     {
       "path": "README-BUNDLE.md",
-      "size": 6060,
-      "sha256": "0ac05b8b0ad7fd17bb0b611970f71a28b1814a10a1158e1b731e2086cf728151"
+      "size": 6032,
+      "sha256": "f4c699e0044108e0486bd6e3a7212f86283a38cc603b1521f6df584f6c70443c"
     },
     {
       "path": "requirements-mesh.txt",

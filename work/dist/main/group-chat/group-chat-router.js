@@ -69,6 +69,7 @@ exports.respawnParticipantWithRecovery = respawnParticipantWithRecovery;
 const os = __importStar(require("os"));
 const path = __importStar(require("path"));
 const group_chat_storage_1 = require("./group-chat-storage");
+const { resolveGroupChatMode } = require("./group-chat-queue");
 const group_chat_log_1 = require("./group-chat-log");
 const group_chat_turn_metrics_1 = require("./group-chat-turn-metrics");
 const idle_watchdog_1 = require("../utils/idle-watchdog");
@@ -93,15 +94,191 @@ const groupChat_1 = require("../ipc/handlers/groupChat");
 const LOG_CONTEXT = '[GroupChatRouter]';
 function groupWorkingDirectory(chat, agent) {
     if (agent?.sshRemoteConfig?.enabled) {
-        return agent.sshRemoteConfig.workingDirOverride || agent.cwd || os.homedir();
+        const remoteCwd = agent.sshRemoteConfig.workingDirOverride || agent.cwd;
+        if (!remoteCwd) throw new Error('请为 SSH 智能体选择远端工作目录。');
+        return remoteCwd;
     }
-    return chat.workspacePath || agent?.cwd || os.homedir();
+    return chat.workspacePath || agent?.cwd;
 }
-function workspaceNote(chat, remote) {
-    if (!chat.workspacePath || remote?.enabled)
-        return '';
-    return '\n\nGroup project workspace: ' + chat.workspacePath +
-        '\nUse this directory for project files and shared deliverables. Maestro stores chat records separately.';
+function roomScopeTemplate(template, scope, fields = {}) {
+    const { applyLaunchScopeToPrompt } = require('../../shared/additionalDirectories');
+    let rendered = scope ? applyLaunchScopeToPrompt(template, scope) :
+        template.replace(/\{\{ADDITIONAL_DIRECTORIES\}\}/g, '') +
+        '\n\nThis turn uses the SSH working directory and permissions of the remote host.';
+    if (scope?.temporaryWorkspace) {
+        rendered += '\n\nMaestro created a temporary tool directory for this room. Its contents are cleared on normal application exit. Save persistent work in an authorized project directory.';
+    }
+    return rendered.replace(/\{\{([A-Z_]+)\}\}/g, (original, name) =>
+        Object.hasOwn(fields, name) ? fields[name] : original);
+}
+function roomFallbackDirectory(sourceSession, agentId) {
+    if (sourceSession?.cwd) return sourceSession.cwd;
+    const sessions = getSessionsCallback?.() ?? [];
+    const sourceId = sourceSession?.sourceSessionId || sourceSession?.id;
+    if (sourceId) {
+        return sessions.find(session => session.id === sourceId && session.toolType === agentId &&
+            !session.sessionSshRemoteConfig?.enabled)?.cwd;
+    }
+    // Legacy room configurations can identify the source by its exact display name.
+    if (!sourceSession?.name) return undefined;
+    const candidates = sessions.filter(session => session.name === sourceSession.name &&
+        session.toolType === agentId && !session.sessionSshRemoteConfig?.enabled && session.cwd);
+    return candidates.length === 1 ? candidates[0].cwd : undefined;
+}
+// Old rooms may only have a chat-store cwd and no link to a project session.
+const temporaryRoomDirectories = new Map();
+function privateRoomDirectory(roomId, roleId, agentId) {
+    const fs = require('node:fs');
+    const parent = fs.realpathSync.native(os.tmpdir());
+    const key = JSON.stringify([roomId, roleId, agentId]);
+    const existing = temporaryRoomDirectories.get(key);
+    function isOriginal(entry) {
+        try {
+            const stat = fs.lstatSync(entry.path, { bigint: true });
+            return !stat.isSymbolicLink() && stat.isDirectory() && stat.dev === entry.dev && stat.ino === entry.ino &&
+                path.relative(entry.path, fs.realpathSync.native(entry.path)) === '' && path.relative(parent, path.dirname(entry.path)) === '';
+        } catch { return false; }
+    }
+    if (existing) {
+        if (!isOriginal(existing)) throw new Error('群聊临时执行目录已改变。请重新打开 Maestro。');
+        return existing.path;
+    }
+    const dir = fs.mkdtempSync(path.join(parent, 'maestro-room-cwd-'));
+    const { dev, ino } = fs.lstatSync(dir, { bigint: true });
+    const entry = { path: dir, dev, ino };
+    temporaryRoomDirectories.set(key, entry);
+    if (temporaryRoomDirectories.size === 1) {
+        process.once('exit', () => {
+            for (const active of temporaryRoomDirectories.values()) {
+                if (isOriginal(active)) {
+                    try { fs.rmSync(active.path, { recursive: true, force: true }); } catch { /* Locked by an exiting child. */ }
+                }
+            }
+        });
+    }
+    return dir;
+}
+function grantSessionForRoom(groupChatId, participant) {
+    const memberId = participant && (participant.sessionId || participant.sourceSessionId || participant.name);
+    return JSON.stringify(['group-chat', groupChatId, participant ? 'participant' : 'moderator', memberId ?? null]);
+}
+function moderatorInstanceId(chat) {
+    // The moderator is a room-owned session with a stable ID across batch processes.
+    return chat.id ? `group-chat-${chat.id}-moderator` : undefined;
+}
+function reportLaunchWarning(groupChatId, message) {
+    logger_1.logger.warn(message, LOG_CONTEXT);
+    groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
+        timestamp: new Date().toISOString(), from: 'system', content: message,
+    });
+}
+function moderatorExecutionNote(mode) {
+    if (mode === 'readonly') return 'This turn is read-only for the moderator and every participant.';
+    if (mode === 'full') return 'The user selected full access for this turn.';
+    return 'The moderator and participants may perform normal project work in automatic review mode.';
+}
+async function spawnRoomAgent(groupChatId, roomSettings, sourceSession, config) {
+    const { agent, processManager, signal, sessionId } = config;
+    const isSshEnabled = !!config.sshRemoteConfig?.enabled;
+    const permissionMode = resolveGroupChatMode(config.readOnlyMode, config.permissionMode);
+    if (permissionMode === 'readonly' && agent.id === 'antigravity') {
+        throw new Error('Antigravity 无法以只读模式执行此任务。');
+    }
+    const readOnlyMode = permissionMode === 'readonly';
+    const grantSessionId = config.grantSessionId;
+    const additionalDirectories = isSshEnabled ? [] : sourceSession?.additionalDirectories ?? [];
+    const warn = message => reportLaunchWarning(groupChatId, message);
+    let relayPrepared = false;
+    try {
+        signal?.throwIfAborted();
+        const userDataDir = isSshEnabled ? undefined : require('electron').app.getPath('userData');
+        const { projectLocalLaunchScope, assertLocalScopeCurrent } = require('../security/local-managed-launch');
+        const scopeRequest = isSshEnabled ? undefined : {
+            agentId: agent.id, permissionMode, cwd: config.cwd, fallbackCwd: roomFallbackDirectory(sourceSession, agent.id),
+            groupWorkspaceDir: config.workspacePath, additionalDirectories, dataDir: userDataDir,
+        };
+        let scope, temporaryWorkspace = false;
+        if (scopeRequest) {
+            try {
+                scope = projectLocalLaunchScope(scopeRequest);
+            } catch (error) {
+                if (error?.code !== 'LAUNCH_SCOPE_UNSAFE_CWD') throw error;
+                scopeRequest.fallbackCwd = privateRoomDirectory(groupChatId, grantSessionId || sessionId, agent.id);
+                scope = projectLocalLaunchScope(scopeRequest);
+                temporaryWorkspace = true;
+            }
+            for (const warning of scope.warnings ?? []) warn(warning);
+        }
+        const prompt = config.buildPrompt(scope && { ...scope, agentId: agent.id, permissionMode, platform: process.platform, temporaryWorkspace });
+        const sessionEnv = sourceSession?.customEnvVars ?? getCustomEnvVarsCallback?.(agent.id);
+        let tokenMode = config.tokenMode;
+        let interactiveScript;
+        if (agent.id === 'claude-code' && !isSshEnabled) {
+            const { resolveClaudeSpawnMode } = require('../agents/resolveClaudeSpawnMode');
+            const decision = resolveClaudeSpawnMode({
+                agent, tokenMode, command: config.command, sshEnabled: false, maestroPPath: config.maestroPPath,
+                sessionCustomEnvVars: sessionEnv ?? config.agentConfigValues.customEnvVars,
+                now: new Date(),
+            });
+            tokenMode = decision.mode;
+            if (tokenMode === 'interactive') interactiveScript = decision.maestroPBinPath;
+        }
+        const launch = await agent_args_1.prepareDelegatedLaunch({
+            entryPoint: 'group-chat', agent, cwd: scope?.cwd ?? config.cwd, prompt, permissionMode,
+            command: config.command, isSshEnabled, agentSessionId: config.agentSessionId, sessionId,
+            maestroSessionId: config.maestroSessionId ?? sourceSession?.id,
+            groupWorkspaceDir: isSshEnabled ? undefined : config.workspacePath,
+            additionalDirectories, sessionAdditionalDirectories: additionalDirectories,
+            claudeResolvedMode: tokenMode, relayContext: { sessionId, grantSessionId, userDataDir, execPath: process.execPath },
+            headlessTimeoutMs: Math.min(3600000, config.maxWaitSeconds * 1000),
+            overrides: {
+                roomModelSettings: roomSettings, agentConfigValues: config.agentConfigValues,
+                sessionCustomModel: sourceSession?.customModel, sessionCustomEffort: sourceSession?.customEffort,
+                sessionCustomArgs: sourceSession?.customArgs,
+                sessionCustomEnvVars: sessionEnv,
+            },
+        }, {
+            dataDir: userDataDir, warn, dispatchMethod: 'spawn', getProcessManager: () => processManager,
+            prepareSecurityLaunch: processManager.prepareSecurityLaunch?.bind(processManager),
+            async preparePermissionRelayArgs(context) {
+                relayPrepared = true;
+                return require('../permission-relay/integration').preparePermissionRelayArgs(context);
+            },
+        });
+        const expectedPromptDirs = scope?.dshRelaxed && launch.dshRelaxed &&
+            Array.isArray(launch.promptDirs) && launch.promptDirs.length === 1 && scope.promptDirs.length > 0
+            ? scope.promptDirs.slice(0, 1)
+            : scope?.promptDirs;
+        if (scope && (launch.cwd !== scope.cwd || !Array.isArray(launch.promptDirs) ||
+            Boolean(launch.dshRelaxed) !== Boolean(scope.dshRelaxed) ||
+            (scope.dshRelaxed && launch.protectedStoragePath !== scope.protectedStoragePath) ||
+            JSON.stringify(expectedPromptDirs.map(({path, read, write}) => [path, read, write])) !==
+            JSON.stringify(launch.promptDirs.map(({path, read, write}) => [path, read, write])))) {
+            throw new Error('群聊的目录授权在准备期间发生变化，请重新发送本轮消息。');
+        }
+        const dispatch = !isSshEnabled || launch.execution ? {
+            spawn(spec) {
+                if (scopeRequest) assertLocalScopeCurrent(scopeRequest, scope);
+                launch.recheckScope?.();
+                if (!launch.execution) return processManager.spawn(spec);
+                // A local wrapper can disappear between selection and spawn preparation.
+                // A resulting API process needs a fresh plan with a permission relay.
+                if (interactiveScript && (spec.command !== process.execPath || spec.args[0] !== interactiveScript)) {
+                    throw new Error('Claude 的启动模式已改变，请重新启动本轮群聊以建立相应权限中继。');
+                }
+                return agent_args_1.dispatchGuardedAgent(launch.execution, launch, spec, signal);
+            },
+        } : processManager;
+        return await spawnGroupChatAgent_1.spawnGroupChatAgent({
+            ...config, grantSessionId, additionalDirectories, permissionMode, readOnlyMode, tokenMode, prompt, agent: launch.agent ?? agent,
+            acceptWorkspaceTrust: !!config.acceptWorkspaceTrust && config.cwd === launch.cwd,
+            args: launch.args, cwd: launch.cwd, customEnvVars: launch.effectiveCustomEnvVars, processManager: dispatch,
+        });
+    } catch (error) {
+        if (relayPrepared) require('../permission-relay/integration').cleanupSessionRelay(sessionId);
+        if (!signal?.aborted) warn(`群聊未能启动 ${config.debugLabel}。${error instanceof Error ? error.message : String(error)}`);
+        throw error;
+    }
 }
 /** Resolve the agent's own binary for local launches, or the provider command for SSH. */
 async function participantBinary(agent, session) {
@@ -470,12 +647,8 @@ function clearParticipantResponseTimeout(groupChatId, participantName) {
         participantTimeouts.delete(key);
     }
 }
-/**
- * Tracks read-only mode state for each group chat.
- * Set when user sends a message with readOnly flag, cleared on next non-readOnly message.
- * Maps groupChatId -> boolean
- */
-const groupChatReadOnlyState = new Map();
+// Keep the selected mode for synthesis, recovery and delayed handoffs.
+const groupChatTurnModes = new Map();
 /**
  * User turns that explicitly addressed one or more participants. The moderator
  * must produce an executable handoff for every addressed participant before its
@@ -486,14 +659,17 @@ const pendingExplicitParticipantHandoffs = new Map();
 /**
  * Gets the current read-only state for a group chat.
  */
-function getGroupChatReadOnlyState(groupChatId) {
-    return groupChatReadOnlyState.get(groupChatId) ?? false;
+async function currentTurnMode(groupChatId, legacyReadOnly, history) {
+    if (groupChatTurnModes.has(groupChatId)) return groupChatTurnModes.get(groupChatId);
+    if (!history) {
+        const chat = await group_chat_storage_1.loadGroupChat(groupChatId);
+        history = chat?.logPath ? await group_chat_log_1.readLog(chat.logPath) : [];
+    }
+    const userTurn = history.findLast(entry => entry.from === 'user');
+    return resolveGroupChatMode(userTurn?.readOnly ?? legacyReadOnly, userTurn?.permissionMode);
 }
-/**
- * Sets the read-only state for a group chat.
- */
-function setGroupChatReadOnlyState(groupChatId, readOnly) {
-    groupChatReadOnlyState.set(groupChatId, readOnly);
+function getGroupChatReadOnlyState(groupChatId) {
+    return resolveGroupChatMode(groupChatTurnModes.get(groupChatId)) === 'readonly';
 }
 /**
  * Clears all pending participants for a group chat (and their timeouts).
@@ -806,8 +982,11 @@ function extractAutoRunDirectives(text, knownNames) {
  * @param agentDetector - The agent detector for resolving agent commands (optional)
  * @param readOnly - Optional flag indicating read-only mode
  */
-async function routeUserMessage(groupChatId, message, processManager, agentDetector, readOnly, images, routingRetry) {
+async function routeUserMessage(groupChatId, message, processManager, agentDetector, readOnly, images, routingRetry, _legacyLaunchRequest, permissionMode, messageId) {
+    const requestedMode = resolveGroupChatMode(readOnly, permissionMode);
+    readOnly = requestedMode === 'readonly';
     const signal = (0, group_chat_moderator_1.getModeratorSignal)(groupChatId);
+    signal?.throwIfAborted();
     logger_1.logger.debug(`[GroupChat:Debug] ========== ROUTE USER MESSAGE ==========`);
     logger_1.logger.debug(`[GroupChat:Debug] Group Chat ID: ${groupChatId}`);
     logger_1.logger.debug(`[GroupChat:Debug] Message length: ${message.length}`);
@@ -869,8 +1048,11 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
         }
     }
     // Save images to disk and collect filenames for the log
-    let savedImageFilenames = routingRetry?.savedImageFilenames;
-    if (!routingRetry && images && images.length > 0) {
+    const priorMessage = !routingRetry && messageId
+        ? (await group_chat_log_1.readLog(chat.logPath)).find(entry => entry.from === 'user' && entry.messageId === messageId)
+        : undefined;
+    let savedImageFilenames = priorMessage?.images ?? routingRetry?.savedImageFilenames;
+    if (!routingRetry && !priorMessage && images && images.length > 0) {
         savedImageFilenames = [];
         for (const dataUrl of images) {
             // Extract base64 data and extension from data URL
@@ -885,16 +1067,16 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
         }
     }
     // Store the read-only state for this group chat so it can be propagated to participants
-    setGroupChatReadOnlyState(groupChatId, readOnly ?? false);
-    if (!routingRetry) {
+    groupChatTurnModes.set(groupChatId, requestedMode);
+    if (!routingRetry && !priorMessage) {
         // Log the message as coming from user (with image filenames if any)
-        await (0, group_chat_log_1.appendToLog)(chat.logPath, 'user', message, readOnly, savedImageFilenames);
+        await (0, group_chat_log_1.appendToLog)(chat.logPath, 'user', message, readOnly, savedImageFilenames, { messageId, permissionMode: requestedMode });
         // Emit message event to renderer so it shows immediately (with original data URLs for display)
         const userMessage = {
             timestamp: new Date().toISOString(),
             from: 'user',
             content: message,
-            readOnly,
+            messageId, permissionMode: requestedMode, readOnly,
             ...(images && images.length > 0 && { images }),
         };
         groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, userMessage);
@@ -914,12 +1096,15 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
             type: 'user',
             fullResponse: message,
         });
+    }
+    if (!routingRetry) {
         const explicitParticipantNames = extractMentions(message, chat.participants, getSessionsCallback?.() ?? []);
         if (processManager && agentDetector && explicitParticipantNames.length > 0) {
             pendingExplicitParticipantHandoffs.set(groupChatId, {
                 message,
                 participantNames: explicitParticipantNames,
-                readOnly: readOnly ?? false,
+                readOnly,
+                permissionMode: requestedMode,
                 savedImageFilenames,
                 retryAttempted: false,
             });
@@ -941,7 +1126,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
             logger_1.logger.debug(`[GroupChat:Debug] Agent available: ${agent?.available ?? false}`);
             if (!agent || !agent.available) {
                 logger_1.logger.debug(`[GroupChat:Debug] ERROR: Agent not available!`);
-                throw new Error(`Agent '${chat.moderatorAgentId}' is not available`);
+                throw Object.assign(new Error(`Agent '${chat.moderatorAgentId}' is not available`), { code: 'GROUP_CHAT_UNAVAILABLE' });
             }
             // Use custom path from moderator config if set, otherwise use resolved path
             const command = chat.moderatorConfig?.customPath || agent.path || agent.command;
@@ -991,7 +1176,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
                 conductorProfile: '',
             };
             // Substitute {{CONDUCTOR_PROFILE}} template variable (global to catch all occurrences)
-            const baseSystemPrompt = (0, group_chat_moderator_1.getModeratorSystemPrompt)().replace(/\{\{CONDUCTOR_PROFILE\}\}/g, moderatorSettings.conductorProfile || '(No conductor profile set)');
+            const baseSystemPrompt = scope => roomScopeTemplate((0, group_chat_moderator_1.getModeratorSystemPrompt)(), scope, { CONDUCTOR_PROFILE: moderatorSettings.conductorProfile || '(No conductor profile set)' });
             const participantMentionNames = routingRetry?.participantNames.map((name) => (0, group_chat_types_1.getMentionNameForContext)(name, participantNamesForMentions));
             const moderatorRequest = routingRetry
                 ? `## Routing Correction
@@ -1009,7 +1194,9 @@ Rejected response:
 ${routingRetry.previousResponse}`
                 : message;
             const moderatorCwd = groupWorkingDirectory(chat, chat.moderatorConfig);
-            const fullPrompt = `${baseSystemPrompt}${workspaceNote(chat, chat.moderatorConfig?.sshRemoteConfig)}
+            const effectiveMode = requestedMode;
+            const moderatorCanEdit = effectiveMode !== 'readonly';
+            const fullPrompt = scope => `${baseSystemPrompt(scope)}
 
 ## Current Participants:
 ${participantContext}${availableSessionsContext}
@@ -1023,43 +1210,17 @@ ${historyContext}
 ${moderatorRequest}${imageContext}
 
 ## Execution Mode:
-${readOnly ? 'READ-ONLY MODE is active. You and all participants can only inspect, analyze, and plan - no file changes allowed.' : 'Participants have FULL READ-WRITE access and can create, modify, and delete files. You are in read-only/plan mode yourself, so delegate all file changes to participants. When the user asks for implementation, specs, or file creation, delegate those tasks to the appropriate participants - they can execute.'}`;
-            // Get the base args from the agent configuration
-            const args = [...agent.args];
+${moderatorExecutionNote(effectiveMode)}`;
             const agentConfigValues = getAgentConfigCallback?.(chat.moderatorAgentId) || {};
-            logger_1.logger.debug(`[GroupChat:Debug] agentConfigValues for ${chat.moderatorAgentId}: ${JSON.stringify(agentConfigValues)}`);
-            const baseArgs = (0, agent_args_1.buildAgentArgs)(agent, {
-                baseArgs: args,
-                prompt: fullPrompt,
-                cwd: moderatorCwd,
-                readOnlyMode: true,
-            });
-            const configResolution = (0, agent_args_1.applyAgentConfigOverrides)(agent, baseArgs, {
-                agentConfigValues,
-                roomModelSettings: chat.moderatorConfig,
-                sessionCustomArgs: chat.moderatorConfig?.customArgs,
-                sessionCustomEnvVars: chat.moderatorConfig?.customEnvVars,
-                readOnlyMode: true,
-            });
-            // For Gemini CLI: only disable workspace sandbox when read-only mode is
-            // CLI-enforced. Without hard read-only enforcement, removing the sandbox
-            // would give the moderator unsandboxed write capability.
-            // The CWD is already set to the group chat folder to avoid "path not in workspace" errors.
-            const geminiCanBeUnsandboxed = chat.moderatorAgentId === 'gemini-cli' && !!agent.readOnlyCliEnforced;
-            const geminiNoSandbox = geminiCanBeUnsandboxed ? ['--no-sandbox'] : [];
-            const finalArgs = [...configResolution.args, ...geminiNoSandbox];
-            logger_1.logger.debug(`[GroupChat:Debug] Args: ${JSON.stringify(finalArgs)}`);
-            logger_1.logger.debug(`[GroupChat:Debug] Full prompt length: ${fullPrompt.length} chars`);
             logger_1.logger.debug(`[GroupChat:Debug] ========== SPAWNING MODERATOR PROCESS ==========`);
-            if (signal?.aborted)
-                return;
+            signal?.throwIfAborted();
             const sessionId = (0, group_chat_moderator_1.startModeratorBatch)(groupChatId);
             pendingSynthesisRounds.delete(groupChatId);
             logger_1.logger.debug(`[GroupChat:Debug] Session ID: ${sessionId}`);
             logger_1.logger.debug(`[GroupChat:Debug] Tool Type: ${chat.moderatorAgentId}`);
             logger_1.logger.debug(`[GroupChat:Debug] CWD: ${moderatorCwd}`);
             logger_1.logger.debug(`[GroupChat:Debug] Command: ${command}`);
-            logger_1.logger.debug(`[GroupChat:Debug] ReadOnly: true (moderator always read-only), participants readOnly: ${readOnly ?? false}`);
+            logger_1.logger.debug(`[GroupChat:Debug] Moderator readOnly: ${!moderatorCanEdit}, participants readOnly: ${readOnly ?? false}`);
             // Spawn the moderator process in batch mode
             try {
                 // Emit state change to show moderator is thinking
@@ -1069,17 +1230,16 @@ ${readOnly ? 'READ-ONLY MODE is active. You and all participants can only inspec
                 setModeratorResponseTimeout(groupChatId, processManager, sessionId);
                 // Add power block reason to prevent sleep during group chat activity
                 power_manager_1.powerManager.addBlockReason(`groupchat:${groupChatId}`);
-                const spawnResult = await (0, spawnGroupChatAgent_1.spawnGroupChatAgent)({
+                const spawnResult = await spawnRoomAgent(groupChatId, chat.moderatorConfig, chat.moderatorConfig, {
+                    grantSessionId: grantSessionForRoom(groupChatId),
+                    maestroSessionId: moderatorInstanceId(chat),
                     signal,
                     sessionId,
                     agentId: chat.moderatorAgentId,
                     agent,
                     command,
-                    args: finalArgs,
                     cwd: moderatorCwd,
-                    prompt: fullPrompt,
-                    customEnvVars: configResolution.effectiveCustomEnvVars ??
-                        getCustomEnvVarsCallback?.(chat.moderatorAgentId),
+                    buildPrompt: fullPrompt,
                     agentConfigValues,
                     sshRemoteConfig: chat.moderatorConfig?.sshRemoteConfig,
                     tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(chat.moderatorConfig, {
@@ -1088,7 +1248,7 @@ ${readOnly ? 'READ-ONLY MODE is active. You and all participants can only inspec
                     maestroPPath: chat.moderatorConfig?.maestroPPath,
                     sshStore,
                     processManager,
-                    readOnlyMode: true,
+                    permissionMode: effectiveMode,
                     workspacePath: chat.workspacePath,
                     debugLabel: 'moderator',
                     // Match maestro-p's idle budget to the moderator supervising timeout
@@ -1103,18 +1263,19 @@ ${readOnly ? 'READ-ONLY MODE is active. You and all participants can only inspec
             }
             catch (error) {
                 if (!(0, group_chat_moderator_1.finishModeratorBatch)(groupChatId, sessionId))
-                    return;
+                    throw error;
                 clearModeratorResponseTimeout(groupChatId);
                 logger_1.logger.error(`Failed to spawn moderator for ${groupChatId}`, LOG_CONTEXT, { error });
                 (0, sentry_1.captureException)(error, { operation: 'groupChat:spawnModerator', groupChatId });
                 groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId, 'idle');
                 // Remove power block reason on error since we're going idle
                 power_manager_1.powerManager.removeBlockReason(`groupchat:${groupChatId}`);
+                if (error?.code) throw error;
                 throw new Error(`Failed to spawn moderator: ${error instanceof Error ? error.message : String(error)}`);
             }
         }
         else {
-            logger_1.logger.debug(`[GroupChat:Debug] WARNING: No session ID prefix found for moderator`);
+            throw Object.assign(new Error('主持人会话尚未就绪。'), {code:'GROUP_CHAT_UNAVAILABLE'});
         }
     }
     else if (processManager && !agentDetector) {
@@ -1368,6 +1529,9 @@ function queueDelegationUntilAgentIsFree(opts) {
  * @param readOnly - Optional flag indicating read-only mode (propagates to participants)
  */
 async function routeModeratorResponse(groupChatId, message, processManager, agentDetector, readOnly) {
+    const turnMode = typeof readOnly === 'string' ? resolveGroupChatMode(readOnly)
+        : await currentTurnMode(groupChatId, readOnly);
+    readOnly = turnMode === 'readonly';
     const signal = (0, group_chat_moderator_1.getModeratorSignal)(groupChatId);
     logger_1.logger.debug(`[GroupChat:Debug] ========== ROUTE MODERATOR RESPONSE ==========`);
     logger_1.logger.debug(`[GroupChat:Debug] Group Chat ID: ${groupChatId}`);
@@ -1479,7 +1643,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                     previousResponse: displayMessage || message,
                     participantNames: pendingExplicitHandoff.participantNames,
                     savedImageFilenames: pendingExplicitHandoff.savedImageFilenames,
-                });
+                }, undefined, pendingExplicitHandoff.permissionMode);
                 return;
             }
             catch (error) {
@@ -1553,6 +1717,10 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         // actually started, so a delegation parked behind a busy agent can replay
         // it later and still be closed out if it turns out to be unrunnable.
         const startAutoRunFor = (participant, matchingSession, targetFilename) => {
+            if (readOnly) {
+                reportLaunchWarning(groupChatId, `本轮群聊为只读，无法为 @${participant.name} 启动 Auto Run。`);
+                return false;
+            }
             if (!matchingSession?.autoRunFolderPath) {
                 console.warn(`[GroupChat:Debug] No autoRunFolderPath configured for ${participant.name} - skipping`);
                 groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
@@ -1582,7 +1750,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                 logger_1.logger.debug(`[GroupChat:Debug] Emitted state change: agent-working`);
             }
             // Now emit the trigger - renderer will start the batch run
-            groupChat_1.groupChatEmitters.emitAutoRunTriggered?.(groupChatId, participant.name, targetFilename);
+            groupChat_1.groupChatEmitters.emitAutoRunTriggered?.(groupChatId, participant.name, targetFilename, turnMode);
             logger_1.logger.debug(`[GroupChat:Debug] Emitted autoRunTriggered for @${participant.name}${targetFilename ? `:${targetFilename}` : ''} in chat ${groupChatId}`);
             return true;
         };
@@ -1657,96 +1825,59 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         // turn's context. Returns whether the participant was actually started.
         const deliverToParticipant = async (participant, matchingSession, cwd) => {
             const participantName = participant.name;
-            // Resolve agent configuration
-            const agent = await activeAgentDetector.getAgent(participant.agentId);
-            logger_1.logger.debug(`[GroupChat:Debug] Agent resolved: ${agent?.command || 'null'}, available: ${agent?.available ?? false}`);
-            if (!agent || !agent.available) {
-                logger_1.logger.error(`[GroupChat:Debug] ERROR: Agent '${participant.agentId}' not available for ${participantName}`);
-                return false;
-            }
-            // Build the prompt with context for this participant
-            // Uses template from src/prompts/group-chat-participant-request.md
-            const readOnlyNote = readOnly
-                ? '\n\n**READ-ONLY MODE:** Do not make any file changes. Only analyze, review, or provide information.'
-                : '';
-            const readOnlyLabel = readOnly ? ' (READ-ONLY MODE)' : '';
-            const readOnlyInstruction = readOnly
-                ? ' Remember: READ-ONLY mode is active, do not modify any files.'
-                : ' If you need to perform any actions, do so and report your findings.';
-            // Get the group chat folder path for file access permissions
-            const groupChatFolder = (0, group_chat_storage_1.getGroupChatDir)(groupChatId);
-            // When the agent's prior session is being resumed (e.g. Copilot's
-            // `--resume=<id>`), it already has the full identity/role preamble
-            // from the first turn - re-sending it on every moderator turn just
-            // burns tokens and confuses the model. Use the slim continuation
-            // template in that case; full template only on the first turn or
-            // when the agent doesn't support resume.
-            const isResume = Boolean(participant.agentSessionId && agent.resumeArgs);
-            const promptTemplateId = isResume
-                ? 'group-chat-participant-continuation'
-                : 'group-chat-participant-request';
-            const participantInstructions = (0, prompt_manager_1.getPrompt)(promptTemplateId)
-                .replace(/\{\{PARTICIPANT_NAME\}\}/g, participantName)
-                .replace(/\{\{GROUP_CHAT_NAME\}\}/g, updatedChat.name)
-                .replace(/\{\{READ_ONLY_NOTE\}\}/g, readOnlyNote)
-                .replace(/\{\{GROUP_CHAT_FOLDER\}\}/g, groupChatFolder)
-                .replace(/\{\{HISTORY_CONTEXT\}\}/g, historyContext)
-                .replace(/\{\{READ_ONLY_LABEL\}\}/g, readOnlyLabel)
-                .replace(/\{\{MESSAGE\}\}/g, message)
-                .replace(/\{\{READ_ONLY_INSTRUCTION\}\}/g, readOnlyInstruction);
-            const participantPrompt = participantInstructions + workspaceNote(updatedChat, matchingSession?.sshRemoteConfig);
-            // Create a unique session ID for this batch process
-            const sessionId = `group-chat-${groupChatId}-participant-${participantName}-${Date.now()}`;
-            logger_1.logger.debug(`[GroupChat:Debug] Generated session ID: ${sessionId}`);
-            const agentConfigValues = getAgentConfigCallback?.(participant.agentId) || {};
-            // Note: Don't pass modelId to buildAgentArgs - it will be handled by applyAgentConfigOverrides
-            // via sessionCustomModel to avoid duplicate --model args
-            const baseArgs = (0, agent_args_1.buildAgentArgs)(agent, {
-                baseArgs: [...agent.args],
-                prompt: participantPrompt,
-                cwd,
-                readOnlyMode: readOnly ?? false,
-                // Group Chat participant turns run unattended in batch mode (no
-                // interactive permission relay), so non-read-only delegations must
-                // explicitly request 'full' access; otherwise buildAgentArgs selects
-                // its 'standard' branch and omits fullAccessArgs (e.g. Claude Code's
-                // --dangerously-skip-permissions).
-                permissionMode: readOnly ? 'readonly' : 'full',
-                agentSessionId: participant.agentSessionId,
-            });
-            const configResolution = (0, agent_args_1.applyAgentConfigOverrides)(agent, baseArgs, {
-                agentConfigValues,
-                roomModelSettings: participant,
-                sessionCustomModel: matchingSession?.customModel,
-                sessionCustomEffort: matchingSession?.customEffort,
-                sessionCustomArgs: matchingSession?.customArgs,
-                sessionCustomEnvVars: matchingSession?.customEnvVars,
-                readOnlyMode: readOnly ?? false,
-            });
             try {
+                // Resolve agent configuration
+                const agent = await activeAgentDetector.getAgent(participant.agentId);
+                logger_1.logger.debug(`[GroupChat:Debug] Agent resolved: ${agent?.command || 'null'}, available: ${agent?.available ?? false}`);
+                if (!agent || !agent.available) {
+                    logger_1.logger.error(`[GroupChat:Debug] ERROR: Agent '${participant.agentId}' not available for ${participantName}`);
+                    throw new Error('智能体程序不可用：' + participant.agentId);
+                }
+                // Build the prompt with context for this participant
+                // Uses template from src/prompts/group-chat-participant-request.md
+                const readOnlyNote = readOnly
+                    ? '\n\n**READ-ONLY MODE:** Do not make any file changes. Only analyze, review, or provide information.'
+                    : '';
+                const readOnlyLabel = readOnly ? ' (READ-ONLY MODE)' : '';
+                const readOnlyInstruction = readOnly
+                    ? ' Remember: READ-ONLY mode is active, do not modify any files.'
+                    : ' If you need to perform any actions, do so and report your findings.';
+                // Get the group chat folder path for file access permissions
+                const groupChatFolder = '(Maestro-managed chat records; access is subject to the host policy)';
+                // When the agent's prior session is being resumed (e.g. Copilot's
+                // `--resume=<id>`), it already has the full identity/role preamble
+                // from the first turn - re-sending it on every moderator turn just
+                // burns tokens and confuses the model. Use the slim continuation
+                // template in that case; full template only on the first turn or
+                // when the agent doesn't support resume.
+                const isResume = Boolean(participant.agentSessionId && agent.resumeArgs);
+                const promptTemplateId = isResume
+                    ? 'group-chat-participant-continuation'
+                    : 'group-chat-participant-request';
+                const participantInstructions = scope => roomScopeTemplate((0, prompt_manager_1.getPrompt)(promptTemplateId), scope, {
+                    PARTICIPANT_NAME: participantName, GROUP_CHAT_NAME: updatedChat.name, READ_ONLY_NOTE: readOnlyNote,
+                    GROUP_CHAT_FOLDER: groupChatFolder, HISTORY_CONTEXT: historyContext, READ_ONLY_LABEL: readOnlyLabel,
+                    MESSAGE: message, READ_ONLY_INSTRUCTION: readOnlyInstruction,
+                });
+                // Create a unique session ID for this batch process
+                const sessionId = `group-chat-${groupChatId}-participant-${participantName}-${Date.now()}`;
+                logger_1.logger.debug(`[GroupChat:Debug] Generated session ID: ${sessionId}`);
+                const agentConfigValues = getAgentConfigCallback?.(participant.agentId) || {};
                 // Emit participant state change to show this participant is working
                 groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'working');
                 logger_1.logger.debug(`[GroupChat:Debug] Emitted participant state: working`);
                 // Log spawn details for debugging
                 const spawnCommand = await participantBinary(agent, matchingSession);
-                const spawnArgs = configResolution.args;
-                logger_1.logger.debug(`[GroupChat:Debug] Spawn command: ${spawnCommand}`);
-                logger_1.logger.debug(`[GroupChat:Debug] Spawn args: ${JSON.stringify(spawnArgs)}`);
-                logger_1.logger.debug(`[GroupChat:Debug] Session customModel: ${matchingSession?.customModel || '(none)'}`);
-                logger_1.logger.debug(`[GroupChat:Debug] Config model source: ${configResolution.modelSource || 'unknown'}`);
-                logger_1.logger.debug(`[GroupChat:Debug] Prompt length: ${participantPrompt.length}`);
-                logger_1.logger.debug(`[GroupChat:Debug] CustomEnvVars: ${JSON.stringify(configResolution.effectiveCustomEnvVars || {})}`);
-                const spawnResult = await (0, spawnGroupChatAgent_1.spawnGroupChatAgent)({
+                const spawnResult = await spawnRoomAgent(groupChatId, participant, matchingSession, {
+                    grantSessionId: grantSessionForRoom(groupChatId, participant),
                     signal,
                     sessionId,
                     agentId: participant.agentId,
+                    agentSessionId: participant.agentSessionId,
                     agent,
                     command: spawnCommand,
-                    args: spawnArgs,
                     cwd,
-                    prompt: participantPrompt,
-                    customEnvVars: configResolution.effectiveCustomEnvVars ??
-                        getCustomEnvVarsCallback?.(participant.agentId),
+                    buildPrompt: participantInstructions,
                     agentConfigValues,
                     sshRemoteConfig: matchingSession?.sshRemoteConfig,
                     tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(matchingSession, {
@@ -1755,7 +1886,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                     maestroPPath: matchingSession?.maestroPPath,
                     sshStore,
                     processManager: activeProcessManager,
-                    readOnlyMode: readOnly ?? false, // Propagate read-only mode from caller
+                    permissionMode: turnMode,
                     workspacePath: updatedChat.workspacePath,
                     debugLabel: `participant: ${participantName}`,
                     // A participant runs in its own agent's cwd (the home-dir fallback is not),
@@ -1795,9 +1926,12 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                     participantName,
                     groupChatId,
                 });
+                const reason = error instanceof Error ? error.message : String(error);
+                groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'idle');
+                reportLaunchWarning(groupChatId, '@' + participantName + ' 未派发：' + reason);
                 await recordGroupChatHistory(groupChatId, {
                     timestamp: Date.now(),
-                    summary: `Failed to start ${participantName}.`,
+                    summary: participantName + ' 未派发：' + reason,
                     participantName,
                     participantColor: participant.color || '#808080',
                     type: 'error',
@@ -2037,7 +2171,6 @@ async function spawnModeratorSynthesis(groupChatId, processManager, agentDetecto
     // Use custom path from moderator config if set
     const command = chat.moderatorConfig?.customPath || agent.path || agent.command;
     logger_1.logger.debug(`[GroupChat:Debug] Command: ${command}`);
-    const args = [...agent.args];
     // Build the synthesis prompt with recent chat history
     const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
     logger_1.logger.debug(`[GroupChat:Debug] Chat history entries for synthesis: ${chatHistory.length}`);
@@ -2059,9 +2192,10 @@ async function spawnModeratorSynthesis(groupChatId, processManager, agentDetecto
     const synthModeratorSettings = getModeratorSettingsCallback?.() ?? {
         conductorProfile: '',
     };
-    const synthBasePrompt = (0, group_chat_moderator_1.getModeratorSystemPrompt)().replace(/\{\{CONDUCTOR_PROFILE\}\}/g, synthModeratorSettings.conductorProfile || '(No conductor profile set)');
+    const synthBasePrompt = scope => roomScopeTemplate((0, group_chat_moderator_1.getModeratorSystemPrompt)(), scope, { CONDUCTOR_PROFILE: synthModeratorSettings.conductorProfile || '(No conductor profile set)' });
     const moderatorCwd = groupWorkingDirectory(chat, chat.moderatorConfig);
-    const synthesisPrompt = `${synthBasePrompt}${workspaceNote(chat, chat.moderatorConfig?.sshRemoteConfig)}
+    const effectiveMode = await currentTurnMode(groupChatId, undefined, chatHistory);
+    const synthesisPrompt = scope => `${synthBasePrompt(scope)}
 
 ${(0, group_chat_moderator_1.getModeratorSynthesisPrompt)()}
 
@@ -2078,28 +2212,11 @@ Review the agent responses above. Either:
 1. Synthesize into a final answer for the user (NO @mentions, NO !autorun) if the question is fully answered
 2. @mention specific agents for follow-up if you need more information
 
-**IMPORTANT: Do NOT include any !autorun directives in this synthesis response.**`;
+**IMPORTANT: Do NOT include any !autorun directives in this synthesis response.**
+
+## Execution Mode
+${moderatorExecutionNote(effectiveMode)}`;
     const agentConfigValues = getAgentConfigCallback?.(chat.moderatorAgentId) || {};
-    const baseArgs = (0, agent_args_1.buildAgentArgs)(agent, {
-        baseArgs: args,
-        prompt: synthesisPrompt,
-        cwd: moderatorCwd,
-        readOnlyMode: true,
-    });
-    const configResolution = (0, agent_args_1.applyAgentConfigOverrides)(agent, baseArgs, {
-        agentConfigValues,
-        roomModelSettings: chat.moderatorConfig,
-        sessionCustomArgs: chat.moderatorConfig?.customArgs,
-        sessionCustomEnvVars: chat.moderatorConfig?.customEnvVars,
-        readOnlyMode: true,
-    });
-    // For Gemini CLI: only disable workspace sandbox when read-only mode is
-    // CLI-enforced (same rationale as moderator spawn above)
-    const geminiCanBeUnsandboxed = chat.moderatorAgentId === 'gemini-cli' && !!agent.readOnlyCliEnforced;
-    const geminiSynthNoSandbox = geminiCanBeUnsandboxed ? ['--no-sandbox'] : [];
-    const finalArgs = [...configResolution.args, ...geminiSynthNoSandbox];
-    logger_1.logger.debug(`[GroupChat:Debug] Args: ${JSON.stringify(finalArgs)}`);
-    logger_1.logger.debug(`[GroupChat:Debug] Synthesis prompt length: ${synthesisPrompt.length} chars`);
     // Spawn the synthesis process
     if (signal?.aborted)
         return;
@@ -2114,17 +2231,15 @@ Review the agent responses above. Either:
         // Mark this turn so routeModeratorResponse classifies its history entry as
         // 'synthesis'. Cleared in the catch below if the spawn never gets off the ground.
         pendingSynthesisRounds.add(groupChatId);
-        const spawnResult = await (0, spawnGroupChatAgent_1.spawnGroupChatAgent)({
+        const spawnResult = await spawnRoomAgent(groupChatId, chat.moderatorConfig, chat.moderatorConfig, {
+            grantSessionId: grantSessionForRoom(groupChatId),
             signal,
             sessionId,
             agentId: chat.moderatorAgentId,
             agent,
             command,
-            args: finalArgs,
             cwd: moderatorCwd,
-            prompt: synthesisPrompt,
-            customEnvVars: configResolution.effectiveCustomEnvVars ??
-                getCustomEnvVarsCallback?.(chat.moderatorAgentId),
+            buildPrompt: synthesisPrompt,
             agentConfigValues,
             sshRemoteConfig: chat.moderatorConfig?.sshRemoteConfig,
             tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(chat.moderatorConfig, {
@@ -2133,7 +2248,7 @@ Review the agent responses above. Either:
             maestroPPath: chat.moderatorConfig?.maestroPPath,
             sshStore,
             processManager,
-            readOnlyMode: true,
+            permissionMode: effectiveMode,
             workspacePath: chat.workspacePath,
             debugLabel: 'synthesis moderator',
             // Match maestro-p's idle budget to the moderator supervising timeout
@@ -2201,6 +2316,8 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
     if (!participant) {
         throw new Error(`Participant not found: ${participantName}`);
     }
+    const sessions = getSessionsCallback?.() || [];
+    const matchingSession = (0, group_chat_types_1.findParticipantSourceAgent)(participant, sessions);
     // Get the agent configuration
     const agent = await agentDetector.getAgent(participant.agentId);
     if (!agent || !agent.available) {
@@ -2210,16 +2327,14 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
     const recoveryContext = await buildRecoveryContext(groupChatId, participantName, 30);
     logger_1.logger.debug(`[GroupChat:Debug] Recovery context length: ${recoveryContext.length}`);
     // Get the read-only state
-    const readOnly = getGroupChatReadOnlyState(groupChatId);
+    const permissionMode = await currentTurnMode(groupChatId);
+    const readOnly = permissionMode === 'readonly';
     // Get chat history for additional context
     const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
     const historyContext = chatHistory
         .slice(-15)
         .map((m) => `[${m.from}]: ${m.content.substring(0, 500)}${m.content.length > 500 ? '...' : ''}`)
         .join('\n');
-    // Find matching session for cwd
-    const sessions = getSessionsCallback?.() || [];
-    const matchingSession = (0, group_chat_types_1.findParticipantSourceAgent)(participant, sessions);
     const cwd = groupWorkingDirectory(chat, matchingSession);
     // Build the prompt with recovery context
     const readOnlyNote = readOnly
@@ -2229,58 +2344,34 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
     const readOnlyInstruction = readOnly
         ? ' Remember: READ-ONLY mode is active, do not modify any files.'
         : ' If you need to perform any actions, do so and report your findings.';
-    const groupChatFolder = (0, group_chat_storage_1.getGroupChatDir)(groupChatId);
+    const groupChatFolder = '(Maestro-managed chat records; access is subject to the host policy)';
     // Build the recovery prompt - includes standard prompt plus recovery context
-    const basePrompt = (0, prompt_manager_1.getPrompt)('group-chat-participant-request')
-        .replace(/\{\{PARTICIPANT_NAME\}\}/g, participantName)
-        .replace(/\{\{GROUP_CHAT_NAME\}\}/g, chat.name)
-        .replace(/\{\{READ_ONLY_NOTE\}\}/g, readOnlyNote)
-        .replace(/\{\{GROUP_CHAT_FOLDER\}\}/g, groupChatFolder)
-        .replace(/\{\{HISTORY_CONTEXT\}\}/g, historyContext)
-        .replace(/\{\{READ_ONLY_LABEL\}\}/g, readOnlyLabel)
-        .replace(/\{\{MESSAGE\}\}/g, 'Please continue from where you left off based on the recovery context below.')
-        .replace(/\{\{READ_ONLY_INSTRUCTION\}\}/g, readOnlyInstruction);
+    const basePrompt = scope => roomScopeTemplate((0, prompt_manager_1.getPrompt)('group-chat-participant-request'), scope, {
+        PARTICIPANT_NAME: participantName, GROUP_CHAT_NAME: chat.name, READ_ONLY_NOTE: readOnlyNote,
+        GROUP_CHAT_FOLDER: groupChatFolder, HISTORY_CONTEXT: historyContext, READ_ONLY_LABEL: readOnlyLabel,
+        MESSAGE: 'Please continue from where you left off based on the recovery context below.', READ_ONLY_INSTRUCTION: readOnlyInstruction,
+    });
     // Prepend recovery context
-    const fullPrompt = `${recoveryContext}\n\n${basePrompt}${workspaceNote(chat, matchingSession?.sshRemoteConfig)}`;
-    logger_1.logger.debug(`[GroupChat:Debug] Full recovery prompt length: ${fullPrompt.length}`);
+    const fullPrompt = scope => `${recoveryContext}\n\n${basePrompt(scope)}`;
     // Create a unique session ID for this recovery spawn
     const sessionId = `group-chat-${groupChatId}-participant-${participantName}-recovery-${Date.now()}`;
     logger_1.logger.debug(`[GroupChat:Debug] Recovery session ID: ${sessionId}`);
     // Build args - note: no agentSessionId since we're starting fresh
     const agentConfigValues = getAgentConfigCallback?.(participant.agentId) || {};
-    const baseArgs = (0, agent_args_1.buildAgentArgs)(agent, {
-        baseArgs: [...agent.args],
-        prompt: fullPrompt,
-        cwd,
-        readOnlyMode: readOnly ?? false,
-        permissionMode: readOnly ? 'readonly' : 'full',
-        // No agentSessionId - we're starting fresh after session recovery
-    });
-    const configResolution = (0, agent_args_1.applyAgentConfigOverrides)(agent, baseArgs, {
-        agentConfigValues,
-        roomModelSettings: participant,
-        sessionCustomModel: matchingSession?.customModel,
-        sessionCustomEffort: matchingSession?.customEffort,
-        sessionCustomArgs: matchingSession?.customArgs,
-        sessionCustomEnvVars: matchingSession?.customEnvVars,
-        readOnlyMode: readOnly ?? false,
-    });
     // Emit participant state change to show this participant is working
     groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'working');
     // Spawn the recovery process - with SSH wrapping if configured
     const recoveryCommand = await participantBinary(agent, matchingSession);
     logger_1.logger.debug(`[GroupChat:Debug] Recovery spawn command: ${recoveryCommand}`);
-    logger_1.logger.debug(`[GroupChat:Debug] Recovery spawn args count: ${configResolution.args.length}`);
-    const spawnResult = await (0, spawnGroupChatAgent_1.spawnGroupChatAgent)({
+    const spawnResult = await spawnRoomAgent(groupChatId, participant, matchingSession, {
+        grantSessionId: grantSessionForRoom(groupChatId, participant),
         signal,
         sessionId,
         agentId: participant.agentId,
         agent,
         command: recoveryCommand,
-        args: configResolution.args,
         cwd,
-        prompt: fullPrompt,
-        customEnvVars: configResolution.effectiveCustomEnvVars ?? getCustomEnvVarsCallback?.(participant.agentId),
+        buildPrompt: fullPrompt,
         agentConfigValues,
         sshRemoteConfig: matchingSession?.sshRemoteConfig,
         tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(matchingSession, {
@@ -2289,7 +2380,8 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
         maestroPPath: matchingSession?.maestroPPath,
         sshStore,
         processManager,
-        readOnlyMode: readOnly ?? false,
+        permissionMode,
+        readOnlyMode: readOnly,
         workspacePath: chat.workspacePath,
         debugLabel: `recovery of ${participantName}`,
         // A participant runs in its own agent's cwd (the home-dir fallback is not),

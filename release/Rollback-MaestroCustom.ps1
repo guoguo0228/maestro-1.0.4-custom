@@ -3,6 +3,7 @@
 param(
     [string]$MaestroDir,
     [string]$BackupName = 'app.asar.before-sw-groupselect',
+    [string]$ExternalBackupDirName = 'maestro-external-backup',
     [switch]$RemoveResources,
     [switch]$Force,
     [switch]$StartMaestro
@@ -14,8 +15,7 @@ function Get-FileSha256Lower([string]$Path) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
     $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
     try {
-        $hashBytes = $sha.ComputeHash($fs)
-        return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+        return ([System.BitConverter]::ToString($sha.ComputeHash($fs)) -replace '-', '').ToLowerInvariant()
     }
     finally {
         $fs.Dispose()
@@ -31,7 +31,7 @@ function Read-AsarPackageJson([string]$AsarPath) {
         $u0 = [System.BitConverter]::ToUInt32($head, 0)
         $headerSize = [System.BitConverter]::ToUInt32($head, 4)
         $jsonLen = [System.BitConverter]::ToUInt32($head, 12)
-        if ($u0 -ne 4 -or $jsonLen -le 2 -or $headerSize -lt $jsonLen) { throw "ASAR 文件头结构无效: $AsarPath" }
+        if ($u0 -ne 4 -or $jsonLen -le 2 -or $headerSize -lt $jsonLen) { throw "ASAR 文件头结构无效" }
         $jsonBytes = New-Object byte[] $jsonLen
         $readJson = 0
         while ($readJson -lt $jsonLen) {
@@ -41,7 +41,6 @@ function Read-AsarPackageJson([string]$AsarPath) {
         }
         $tree = [System.Text.Encoding]::UTF8.GetString($jsonBytes) | ConvertFrom-Json
         $pkgNode = $tree.files.'package.json'
-        if (-not $pkgNode) { throw "ASAR 内缺少 package.json" }
         $dataStart = [int64]8 + [int64]$headerSize
         $null = $fs.Seek($dataStart + [int64]$pkgNode.offset, [System.IO.SeekOrigin]::Begin)
         $pkgBytes = New-Object byte[] ([int]$pkgNode.size)
@@ -60,16 +59,12 @@ function Read-AsarPackageJson([string]$AsarPath) {
 
 function Resolve-MaestroDirectory([string]$ExplicitDir) {
     $candidates = New-Object System.Collections.Generic.List[string]
-    if ($ExplicitDir) {
-        $candidates.Add($ExplicitDir)
-    }
+    if ($ExplicitDir) { $candidates.Add($ExplicitDir) }
     else {
         foreach ($p in @(
             (Join-Path $env:ProgramFiles 'Maestro 1.0.4'),
             (Join-Path $env:ProgramFiles 'Maestro'),
-            (Join-Path $env:LOCALAPPDATA 'Programs\Maestro'),
-            (Join-Path ${env:ProgramFiles(x86)} 'Maestro 1.0.4'),
-            (Join-Path ${env:ProgramFiles(x86)} 'Maestro')
+            (Join-Path $env:LOCALAPPDATA 'Programs\Maestro')
         )) {
             if ($p -and -not $candidates.Contains($p)) { $candidates.Add($p) }
         }
@@ -90,38 +85,27 @@ function Resolve-MaestroDirectory([string]$ExplicitDir) {
 }
 
 function Assert-MaestroStopped([string]$MaestroExePath, [string]$TargetAsarPath) {
-    $running = @()
     $procs = @(Get-Process -Name 'Maestro' -ErrorAction SilentlyContinue)
     foreach ($p in $procs) {
         $pPath = $null
         try { $pPath = $p.Path } catch {}
         if (-not $pPath -or ($pPath -ieq $MaestroExePath)) {
-            $running += "PID $($p.Id)" + $(if ($pPath) { " ($pPath)" } else { ' (路径受权限限制不可见)' })
+            throw "检测到 Maestro 仍在运行 (PID $($p.Id))，请先完全退出后再执行回滚。"
         }
     }
-    if ($running.Count -gt 0) {
-        throw "检测到 Maestro 仍在运行: $($running -join ', ')。请先完全退出 Maestro 后再执行回滚。"
-    }
-    try {
-        $lockCheck = [System.IO.File]::Open($TargetAsarPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-        $lockCheck.Dispose()
-    }
-    catch [System.UnauthorizedAccessException] {
-        throw "无权写入 `"$TargetAsarPath`"。若目录位于 Program Files 下，请以管理员身份运行 PowerShell 后重试。"
-    }
-    catch [System.IO.IOException] {
-        throw "目标文件 `"$TargetAsarPath`" 正被占用，请关闭所有 Maestro 相关进程后重试。"
-    }
+    $lockCheck = [System.IO.File]::Open($TargetAsarPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    $lockCheck.Dispose()
 }
 
 function Assert-DirectoryWritable([string]$DirPath) {
     $probe = Join-Path $DirPath ".maestro-rollback-probe.$PID.tmp"
-    try {
-        [System.IO.File]::WriteAllText($probe, 'ok')
-        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-    }
-    catch {
-        throw "没有写入权限: `"$DirPath`"。请以管理员身份运行 PowerShell 后重试。"
+    [System.IO.File]::WriteAllText($probe, 'ok')
+    Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+}
+
+function Assert-SafeRelPath([string]$RelPath) {
+    if ([string]::IsNullOrWhiteSpace($RelPath) -or $RelPath -match '(^|[\\/])\.\.([\\/]|$)' -or [System.IO.Path]::IsPathRooted($RelPath)) {
+        throw "非法相对路径: $RelPath"
     }
 }
 
@@ -132,6 +116,8 @@ $ResourcesDir = Join-Path $TargetDir 'resources'
 $TargetAsar = Join-Path $ResourcesDir 'app.asar'
 $BackupPath = Join-Path $ResourcesDir $BackupName
 $BackupMetaPath = "$BackupPath.meta.json"
+$ExternalBackupDir = Join-Path $ResourcesDir $ExternalBackupDirName
+$ExternalBackupManifest = Join-Path $ExternalBackupDir 'backup-manifest.json'
 $TargetSwDir = Join-Path $ResourcesDir 'solidworks-mcp'
 $InstalledManifest = Join-Path $ResourcesDir 'maestro-custom-manifest.json'
 
@@ -139,71 +125,83 @@ if (-not (Test-Path -LiteralPath $BackupPath -PathType Leaf)) {
     throw "未找到回滚备份文件: $BackupPath"
 }
 
-Write-Host '[1/4] 正在检查权限与 Maestro 进程状态...'
+Write-Host '[1/5] 正在检查权限与 Maestro 进程状态...'
 Assert-DirectoryWritable $ResourcesDir
 Assert-MaestroStopped -MaestroExePath $TargetExe -TargetAsarPath $TargetAsar
 
-Write-Host '[2/4] 正在校验备份归档...'
+Write-Host '[2/5] 正在校验备份归档...'
 $backupPkg = Read-AsarPackageJson $BackupPath
 $backupSha = Get-FileSha256Lower $BackupPath
 if (Test-Path -LiteralPath $BackupMetaPath -PathType Leaf) {
     $meta = Get-Content -LiteralPath $BackupMetaPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($meta.sourceAsarSha256 -and ($backupSha -ne $meta.sourceAsarSha256.ToLowerInvariant()) -and -not $Force) {
-        throw "备份文件哈希与记录不一致: 实际 $backupSha != 记录 $($meta.sourceAsarSha256)（若确认强制恢复请加 -Force）"
+        throw "备份文件哈希与记录不一致"
     }
 }
-Write-Host "      备份有效: $BackupPath (version=$($backupPkg.version), sha256=$backupSha)"
 
-Write-Host '[3/4] 正在恢复 app.asar...'
-$currentSha = Get-FileSha256Lower $TargetAsar
-if ($currentSha -eq $backupSha) {
-    Write-Host "      当前 app.asar 已与备份一致 ($currentSha)，无需覆写。"
-}
-else {
+Write-Host '[3/5] 正在恢复 app.asar...'
+if ((Get-FileSha256Lower $TargetAsar) -ne $backupSha) {
     $stagingAsar = Join-Path $ResourcesDir "app.asar.rollback.$PID.tmp"
     $replaceBackup = Join-Path $ResourcesDir "app.asar.rollback-prev.$PID.tmp"
     try {
         Copy-Item -LiteralPath $BackupPath -Destination $stagingAsar -Force
-        $stagingSha = Get-FileSha256Lower $stagingAsar
-        if ($stagingSha -ne $backupSha) {
-            throw "暂存回滚文件校验失败: $stagingSha != $backupSha"
-        }
+        if ((Get-FileSha256Lower $stagingAsar) -ne $backupSha) { throw "暂存回滚文件校验失败" }
         [System.IO.File]::Replace($stagingAsar, $TargetAsar, $replaceBackup)
-        if (Test-Path -LiteralPath $replaceBackup) {
-            Remove-Item -LiteralPath $replaceBackup -Force -ErrorAction SilentlyContinue
-        }
+        if (Test-Path -LiteralPath $replaceBackup) { Remove-Item -LiteralPath $replaceBackup -Force -ErrorAction SilentlyContinue }
     }
     catch {
-        if (Test-Path -LiteralPath $stagingAsar) {
-            Remove-Item -LiteralPath $stagingAsar -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $stagingAsar) { Remove-Item -LiteralPath $stagingAsar -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+}
+if ((Get-FileSha256Lower $TargetAsar) -ne $backupSha) { throw "回滚后 app.asar 哈希复验失败" }
+
+Write-Host '[4/5] 正在恢复外置 resources 文件...'
+if (Test-Path -LiteralPath $ExternalBackupManifest -PathType Leaf) {
+    $extMeta = Get-Content -LiteralPath $ExternalBackupManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($entry in @($extMeta.files)) {
+        Assert-SafeRelPath $entry.path
+        $relWin = ($entry.path -replace '/', '\')
+        $targetFile = Join-Path $ResourcesDir $relWin
+        if ($entry.existedBefore) {
+            $backupFile = Join-Path (Join-Path $ExternalBackupDir 'files') $relWin
+            if (-not (Test-Path -LiteralPath $backupFile -PathType Leaf)) {
+                throw "缺少外置备份文件: $backupFile"
+            }
+            $expectedSha = $entry.backupSha256.ToLowerInvariant()
+            if ((Get-FileSha256Lower $backupFile) -ne $expectedSha -and -not $Force) {
+                throw "外置备份文件哈希不一致: $($entry.path)"
+            }
+            $stagingExt = "$targetFile.rollback.$PID.tmp"
+            Copy-Item -LiteralPath $backupFile -Destination $stagingExt -Force
+            if (Test-Path -LiteralPath $targetFile -PathType Leaf) {
+                $repTmp = "$targetFile.rollback-prev.$PID.tmp"
+                [System.IO.File]::Replace($stagingExt, $targetFile, $repTmp)
+                if (Test-Path -LiteralPath $repTmp) { Remove-Item -LiteralPath $repTmp -Force -ErrorAction SilentlyContinue }
+            }
+            else {
+                Move-Item -LiteralPath $stagingExt -Destination $targetFile -Force
+            }
+            if ((Get-FileSha256Lower $targetFile) -ne $expectedSha -and -not $Force) {
+                throw "恢复后外置文件复验失败: $($entry.path)"
+            }
         }
-        throw "恢复 app.asar 失败: $($_.Exception.Message)"
+        else {
+            if (Test-Path -LiteralPath $targetFile -PathType Leaf) {
+                Remove-Item -LiteralPath $targetFile -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
 }
 
-$restoredSha = Get-FileSha256Lower $TargetAsar
-if ($restoredSha -ne $backupSha) {
-    throw "回滚后哈希复验失败: $restoredSha != $backupSha"
-}
-
-Write-Host '[4/4] 正在处理附加资源...'
+Write-Host '[5/5] 正在处理附加资源...'
 if ($RemoveResources) {
-    if (Test-Path -LiteralPath $TargetSwDir) {
-        Remove-Item -LiteralPath $TargetSwDir -Recurse -Force
-        Write-Host "      已清理: $TargetSwDir"
-    }
-    if (Test-Path -LiteralPath $InstalledManifest) {
-        Remove-Item -LiteralPath $InstalledManifest -Force
-        Write-Host "      已清理: $InstalledManifest"
-    }
-}
-else {
-    if (Test-Path -LiteralPath $TargetSwDir) {
-        Write-Host "      已保留新增资源目录: $TargetSwDir（如需一并移除请附加 -RemoveResources）"
-    }
+    if (Test-Path -LiteralPath $TargetSwDir) { Remove-Item -LiteralPath $TargetSwDir -Recurse -Force }
+    if (Test-Path -LiteralPath $InstalledManifest) { Remove-Item -LiteralPath $InstalledManifest -Force }
+    if (Test-Path -LiteralPath $ExternalBackupDir) { Remove-Item -LiteralPath $ExternalBackupDir -Recurse -Force }
 }
 
-Write-Host "回滚成功！当前 app.asar SHA-256: $restoredSha"
+Write-Host "回滚成功！当前 app.asar SHA-256: $backupSha (version=$($backupPkg.version))"
 
 if ($StartMaestro) {
     $oldNode = $env:ELECTRON_RUN_AS_NODE

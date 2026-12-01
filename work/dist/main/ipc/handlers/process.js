@@ -43,6 +43,7 @@ const sentry_1 = require("../../utils/sentry");
 const safe_send_1 = require("../../utils/safe-send");
 const ipcHandler_1 = require("../../utils/ipcHandler");
 const ssh_remote_resolver_1 = require("../../utils/ssh-remote-resolver");
+const { sshUnresolvedRemoteMessage } = require("../../utils/ssh-spawn-wrapper");
 const shell_escape_1 = require("../../utils/shell-escape");
 const cliDetection_1 = require("../../utils/cliDetection");
 const sshOptions_1 = require("../../../shared/sshOptions");
@@ -51,7 +52,19 @@ const defaults_1 = require("../../stores/defaults");
 const handle_spawn_1 = require("./process/handle-spawn");
 const permission_relay_1 = require("../../permission-relay");
 const concerto_html_1 = require("../../concerto-html");
+const security_runtime_1 = require("../../security/runtime");
 const LOG_CONTEXT = '[ProcessManager]';
+async function authorizeLocalCommand(config) {
+    if (config.sessionSshRemoteConfig?.enabled) return;
+    if (typeof config.cwd !== 'string' || !config.cwd.trim()) throw new Error('Invalid working directory');
+    if (typeof config.command !== 'string' || !config.command.trim()) throw new Error('Empty or invalid command');
+    const runtime = (0, security_runtime_1.getSecurityRuntime)();
+    const shell = path.win32.basename(config.shell).replace(/\.exe$/i, '').toLowerCase();
+    const result = await runtime.authorizeHostCommand({
+        sessionId: config.sessionId, tabId: config.tabId, cwd: config.cwd, shell, command: config.command,
+    });
+    if (result.behavior !== 'allow') throw new Error(result.message || '该命令已取消。');
+}
 /**
  * Helper to create handler options with consistent context
  */
@@ -152,16 +165,18 @@ function registerProcessHandlers(deps) {
     });
     // Spawn a new process for a session
     // Supports agent-specific argument builders for batch mode, JSON output, resume, read-only mode, YOLO mode
-    electron_1.ipcMain.handle('process:spawn', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('spawn'), (config) => (0, handle_spawn_1.handleProcessSpawn)(config, {
-        getProcessManager,
-        getAgentDetector,
-        agentConfigsStore,
-        settingsStore,
-        getMainWindow,
-        safeSend,
-        sessionsStore: deps.sessionsStore,
-        interactiveReplayController: deps.interactiveReplayController,
-    })));
+    electron_1.ipcMain.handle('process:spawn', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('spawn'), async (config) => {
+        return (0, handle_spawn_1.handleProcessSpawn)(config, {
+            getProcessManager,
+            getAgentDetector,
+            agentConfigsStore,
+            settingsStore,
+            getMainWindow,
+            safeSend,
+            sessionsStore: deps.sessionsStore,
+            interactiveReplayController: deps.interactiveReplayController,
+        });
+    }));
     // Write data to a process
     electron_1.ipcMain.handle('process:write', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('write'), async (sessionId, data) => {
         const processManager = (0, ipcHandler_1.requireProcessManager)(getProcessManager);
@@ -413,30 +428,34 @@ function registerProcessHandlers(deps) {
     // TODO: Remove this handler once all callers migrate to process:spawnTerminalTab for persistent PTY sessions
     electron_1.ipcMain.handle('process:runCommand', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('runCommand'), async (config) => {
         logger_1.logger.warn('process:runCommand is deprecated - use process:spawnTerminalTab for persistent PTY sessions');
-        const processManager = (0, ipcHandler_1.requireProcessManager)(getProcessManager);
         // Get the shell from settings if not provided. Shared with AI command
         // mode, which has to name this exact shell to the model.
         const shell = config.shell || (0, defaults_1.resolveConfiguredShell)(settingsStore);
+        const cwd = config.sessionSshRemoteConfig?.enabled ? config.cwd : (config.cwd ?? process.cwd());
+        await authorizeLocalCommand({ ...config, cwd, shell });
         // Get shell env vars for passing to runCommand
         const shellEnvVars = settingsStore.get('shellEnvVars', {});
         // ========================================================================
         // SSH Remote Execution: Resolve SSH config if provided
         // ========================================================================
         let sshRemoteConfig = null;
-        if (config.sessionSshRemoteConfig?.enabled && config.sessionSshRemoteConfig?.remoteId) {
+        if (config.sessionSshRemoteConfig?.enabled) {
             const sshStoreAdapter = (0, ssh_remote_resolver_1.createSshRemoteStoreAdapter)(settingsStore);
             const sshResult = (0, ssh_remote_resolver_1.getSshRemoteConfig)(sshStoreAdapter, {
                 sessionSshConfig: config.sessionSshRemoteConfig,
             });
-            if (sshResult.config) {
-                sshRemoteConfig = sshResult.config;
-                logger_1.logger.info(`Terminal command will execute via SSH`, LOG_CONTEXT, {
-                    sessionId: config.sessionId,
-                    remoteName: sshResult.config.name,
-                    remoteHost: sshResult.config.host,
-                    source: sshResult.source,
-                });
+            if (!sshResult.config) {
+                const error = sshUnresolvedRemoteMessage(config.sessionSshRemoteConfig);
+                logger_1.logger.warn(error, LOG_CONTEXT);
+                return { exitCode: 1, error };
             }
+            sshRemoteConfig = sshResult.config;
+            logger_1.logger.info(`Terminal command will execute via SSH`, LOG_CONTEXT, {
+                sessionId: config.sessionId,
+                remoteName: sshRemoteConfig.name,
+                remoteHost: sshRemoteConfig.host,
+                source: sshResult.source,
+            });
         }
         logger_1.logger.debug(`Running command: ${config.command}`, LOG_CONTEXT, {
             sessionId: config.sessionId,
@@ -445,7 +464,8 @@ function registerProcessHandlers(deps) {
             hasCustomEnvVars: Object.keys(shellEnvVars).length > 0,
             sshRemote: sshRemoteConfig?.name || null,
         });
-        return processManager.runCommand(config.sessionId, config.command, config.cwd, shell, shellEnvVars, sshRemoteConfig);
+        const processManager = (0, ipcHandler_1.requireProcessManager)(getProcessManager);
+        return processManager.runCommand(config.sessionId, config.command, cwd, shell, shellEnvVars, sshRemoteConfig);
     }));
     // Terminate an in-flight process:runCommand. Needed because a one-shot
     // command can block forever (a program waiting on stdin, `tail -f`, a

@@ -705,16 +705,20 @@ function registerSystemHandlers(deps) {
         if (!deps.bootstrapStore) {
             return { success: false, error: 'Bootstrap store not available' };
         }
-        if (newPath && (0, syncPath_1.isInsideInstallDir)(newPath, getInstallDir(app))) {
-            logger_1.logger.warn(`Rejected Storage Location inside the install directory: ${newPath}`, 'Sync');
-            return { success: false, error: syncPath_1.INSTALL_DIR_SYNC_PATH_ERROR };
-        }
         const defaultPath = app.getPath('userData');
+        const installDir = getInstallDir(app);
+        const validate = value => (0, syncPath_1.validateSyncPathGuarded)(value, installDir, { verifyWritable: false });
+        const reset = newPath == null || newPath === '';
+        const target = reset ? { valid: true, resolvedPath: defaultPath } : validate(newPath);
+        if (!target.valid) {
+            return { success: false, error: target.reason };
+        }
+        const targetPath = target.resolvedPath;
         const currentCustomPath = deps.bootstrapStore.get('customSyncPath');
-        const currentPath = currentCustomPath || defaultPath;
-        const targetPath = newPath || defaultPath;
-        // Don't do anything if paths are the same
-        if (currentPath === targetPath) {
+        const current = currentCustomPath && validate(currentCustomPath);
+        const currentPath = current?.valid ? current.resolvedPath : defaultPath;
+        if (path.relative(currentPath, targetPath) === '') {
+            if (reset && currentCustomPath) deps.bootstrapStore.delete('customSyncPath');
             return { success: true, migrated: 0 };
         }
         // Ensure target directory exists
@@ -726,6 +730,12 @@ function registerSystemHandlers(deps) {
                 return { success: false, error: `Cannot create directory: ${targetPath}` };
             }
         }
+        try {
+            fsSync.accessSync(targetPath, fsSync.constants.W_OK);
+        }
+        catch {
+            return { success: false, error: 'Storage directory is not writable' };
+        }
         // Migrate settings files
         let migratedCount = 0;
         const errors = [];
@@ -733,16 +743,21 @@ function registerSystemHandlers(deps) {
             const sourcePath = path.join(currentPath, file);
             const destPath = path.join(targetPath, file);
             try {
-                if (fsSync.existsSync(sourcePath)) {
-                    // Check if destination already exists
-                    if (fsSync.existsSync(destPath)) {
+                const source = fsSync.lstatSync(sourcePath, { throwIfNoEntry: false });
+                if (source) {
+                    const dest = fsSync.lstatSync(destPath, { throwIfNoEntry: false });
+                    // Migrate only the store files themselves, including in an existing destination.
+                    if (!source.isFile() || source.nlink !== 1 || (dest && (!dest.isFile() || dest.nlink !== 1))) {
+                        throw new Error('Storage migration requires individual regular files');
+                    }
+                    if (dest) {
                         // Read both files to compare
                         const sourceContent = fsSync.readFileSync(sourcePath, 'utf-8');
                         const destContent = fsSync.readFileSync(destPath, 'utf-8');
                         if (sourceContent !== destContent) {
                             // Backup existing destination file
                             const backupPath = destPath + '.backup.' + Date.now();
-                            fsSync.copyFileSync(destPath, backupPath);
+                            fsSync.copyFileSync(destPath, backupPath, fsSync.constants.COPYFILE_EXCL);
                             logger_1.logger.info(`Backed up existing ${file} to ${backupPath}`, 'Sync');
                         }
                     }
@@ -758,9 +773,12 @@ function registerSystemHandlers(deps) {
                 logger_1.logger.error(`Failed to migrate ${file}`, 'Sync', error);
             }
         }
-        // Update bootstrap store
-        if (newPath) {
-            deps.bootstrapStore.set('customSyncPath', newPath);
+        if (errors.length) {
+            return { success: false, migrated: migratedCount, errors };
+        }
+        // Record the same physical path that received the settings.
+        if (!reset) {
+            deps.bootstrapStore.set('customSyncPath', targetPath);
         }
         else {
             deps.bootstrapStore.delete('customSyncPath');
@@ -771,9 +789,8 @@ function registerSystemHandlers(deps) {
         }
         logger_1.logger.info(`Storage location changed to ${targetPath}, migrated ${migratedCount} files`, 'Sync');
         return {
-            success: errors.length === 0,
+            success: true,
             migrated: migratedCount,
-            errors: errors.length > 0 ? errors : undefined,
             requiresRestart: true,
         };
     });

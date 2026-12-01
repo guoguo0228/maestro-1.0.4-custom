@@ -70,18 +70,120 @@ const apply_local_interactive_spawn_1 = require("./apply-local-interactive-spawn
 const persist_claude_interactive_mode_1 = require("./persist-claude-interactive-mode");
 const wrap_spawn_for_ssh_1 = require("./wrap-spawn-for-ssh");
 const permission_relay_1 = require("../../../permission-relay");
+const security = require("../../../security");
+const { projectLocalLaunchScope, assertLocalScopeCurrent, nativeModeDenial, requestsVerifiedExecutor, authorizeLocalManagedLaunch, requestedLaunchProtection } = require("../../../security/local-managed-launch");
+const { applyLaunchScopeToPrompt } = require("../../../../shared/additionalDirectories");
 const omp_model_catalog_1 = require("../../../agents/omp-model-catalog");
 const LOG_CONTEXT = '[ProcessManager]';
+const managedAgents = new Set(['codex', 'deepseek-harness', 'antigravity', 'claude-code']);
+
+function reportSecurityNotice(deps, sessionId, message) {
+    logger_1.logger.warn(message, LOG_CONTEXT, { sessionId });
+    const text = '\r\n[Maestro] ' + message + '\r\n';
+    if (deps.safeSend) deps.safeSend('process:data', sessionId, text);
+    else {
+        const win = deps.getMainWindow?.();
+        if ((0, safe_send_1.isWebContentsAvailable)(win)) win.webContents.send('process:data', sessionId, text);
+    }
+}
+
+function rejectSecuritySpawn(deps, sessionId, reason, gate) {
+    reportSecurityNotice(deps, sessionId, reason);
+    return { success: false, pid: 0, error: reason, ...(gate?.code ? { code: gate.code } : {}),
+        ...(gate?.reconfirmationTarget ? { reconfirmationTarget: gate.reconfirmationTarget } : {}) };
+}
+
+function hasGuardianEnv(env) {
+    return Object.entries(env ?? {}).some(([key, value]) =>
+        key.toUpperCase() === 'MAESTRO_SECURITY_GUARDIAN' && String(value) === '1');
+}
+
+async function confirmDesktopBoundary(boundary, getMainWindow) {
+    const win = getMainWindow?.();
+    if (!win || win.isDestroyed()) return false;
+    const result = await electron_1.dialog.showMessageBox(win, {
+        type: 'warning', buttons: ['取消', '允许本次启动'], defaultId: 0, cancelId: 0,
+        title: '确认智能体工作目录', message: '允许智能体在此目录中以可写模式启动？',
+        detail: boundary.resolvedCwd + '\n' + boundary.reason,
+    });
+    return result.response === 1;
+}
 /**
  * Orchestrate a full agent/terminal spawn: resolve Claude mode, build args,
  * apply config overrides, wrap SSH, and delegate to ProcessManager.spawn().
  */
-async function handleProcessSpawn(config, deps) {
+async function handleProcessSpawn(config, deps, replayContext) {
     const { getProcessManager, getAgentDetector, agentConfigsStore, settingsStore, getMainWindow, safeSend, } = deps;
+    if (security.isGuardianContext(config) || [process.env, config.env, config.customEnvVars,
+        config.sessionCustomEnvVars, config.shellEnvVars].some(hasGuardianEnv)) {
+        return rejectSecuritySpawn(deps, config.sessionId, 'Guardian 审核进程不能递归启动智能体。');
+    }
     const processManager = (0, ipcHandler_1.requireProcessManager)(getProcessManager);
     const agentDetector = (0, ipcHandler_1.requireDependency)(getAgentDetector, 'Agent detector');
     // Get agent definition to access config options and argument builders
     const agent = await agentDetector.getAgent(config.toolType);
+    const local = config.toolType === 'terminal' || !config.sessionSshRemoteConfig?.enabled;
+    const provider = managedAgents.has(config.toolType);
+    const managed = local && provider && requestsVerifiedExecutor(config);
+    const requestedDirs = config.sessionAdditionalDirectories;
+    let execution, boundary, dataDir, launchContext, nativeScope, scopeInput;
+    const legacyMode = config.readOnlyMode === true ? 'readonly' : config.yoloMode === true ? 'full'
+        : config.readOnlyMode !== undefined || config.yoloMode !== undefined ? 'standard' : undefined;
+    const permissionMode = config.permissionMode ?? legacyMode ?? (provider
+        ? security.policy.loadSecurityPolicy(electron_1.app.getPath('userData')).defaultPermissionMode : 'standard');
+    if (provider && (agent?.id !== config.toolType || !['standard', 'readonly', 'full'].includes(permissionMode))) {
+        return rejectSecuritySpawn(deps, config.sessionId, '无法确认智能体或权限模式。');
+    }
+    const unsupported = provider && nativeModeDenial(config.toolType, permissionMode);
+    if (unsupported) return rejectSecuritySpawn(deps, config.sessionId, unsupported.reason, unsupported);
+    if (provider && local && requestedLaunchProtection(config).requireHostIsolation) {
+        return rejectSecuritySpawn(deps, config.sessionId, '本机执行端无法提供要求的宿主隔离。');
+    }
+    if (provider) config = { ...config, permissionMode, readOnlyMode: permissionMode === 'readonly', yoloMode: permissionMode === 'full' };
+    if (local && provider && !managed) {
+        scopeInput = { agentId:config.toolType, cwd:config.cwd, permissionMode,
+            additionalDirectories:requestedDirs,
+            dataDir:permissionMode === 'full' ? undefined : electron_1.app.getPath('userData') };
+        try { nativeScope = projectLocalLaunchScope(scopeInput); }
+        catch (error) { return rejectSecuritySpawn(deps, config.sessionId, error.message); }
+        for (const warning of nativeScope.warnings) reportSecurityNotice(deps, config.sessionId, warning);
+        config = { ...config, cwd:nativeScope.cwd, sessionAdditionalDirectories:nativeScope.dirs };
+    }
+    if (managed) {
+        dataDir = electron_1.app.getPath('userData');
+        boundary = security.policy.evaluateCliSpawnBoundary({ agentId: config.toolType, permissionMode,
+            cwd: config.cwd, additionalDirs: requestedDirs, dataDir });
+        if (boundary.blocked) return rejectSecuritySpawn(deps, config.sessionId, boundary.reason);
+    }
+    const agentConfigValues = agentConfigsStore.get('configs', {})[config.toolType] || {};
+    if (managed) {
+        const ownerSession = typeof config.sessionId === 'string' && config.sessionId
+            ? resolve_claude_spawn_context_1.findOwningSessionRecord(deps.sessionsStore.get('sessions', []),
+                config.sessionId, config.sessionId.replace(constants_1.REGEX_AI_SUFFIX, ''))
+            : undefined;
+        launchContext = { entryPoint: 'desktop', previousAgentId: ownerSession?.toolType,
+            maestroSessionId: ownerSession?.id ?? config.sessionId, modelId: config.modelId,
+            overrides: { agentConfigValues, sessionCustomModel: config.sessionCustomModel },
+            agentSessionId: config.agentSessionId, reconfirmation: config.reconfirmation,
+            ...requestedLaunchProtection(config) };
+        const gate = authorizeLocalManagedLaunch({ ...launchContext, agentId: agent.id, mode: permissionMode,
+            workDir: boundary.resolvedCwd, dataDir });
+        if (gate.blocked) return rejectSecuritySpawn(deps, config.sessionId, gate.reason, gate);
+        // Only a host executor bound to this dispatch can attest to enforcement
+        // on the resulting child, its tools and MCP. IPC options cannot attest.
+        const request = { ...launchContext, agentId: agent.id, sessionId: config.sessionId, tabId: config.tabId,
+            permissionMode, prompt: config.prompt, dataDir, cwd: boundary.resolvedCwd, boundary,
+            sessionAdditionalDirectories:requestedDirs, protectionContext: gate.protectionContext };
+        const owner = typeof deps.prepareSecurityLaunch === 'function' ? deps
+            : typeof processManager.prepareSecurityLaunch === 'function' ? processManager : security.getSecurityRuntime({ dataDir, getProcessManager });
+        execution = await owner.prepareSecurityLaunch?.(request);
+        if (execution?.guards?.protectionLevel !== gate.protectionLevel || execution.guards.providerAgentId !== agent.id ||
+            execution.guards.filesystemBoundary !== false
+            || (typeof execution.spawn !== 'function' && typeof execution.spawnHeadless !== 'function')) {
+            return rejectSecuritySpawn(deps, config.sessionId, '本次启动缺少与厂商保护等级匹配的执行器。');
+        }
+        config = { ...config, cwd: boundary.resolvedCwd };
+    }
     let invalidLocalCustomPath = false;
     if (config.sessionCustomPath && !config.sessionSshRemoteConfig?.enabled) {
         const requestedCustomPath = config.sessionCustomPath;
@@ -154,44 +256,93 @@ async function handleProcessSpawn(config, deps) {
     // config-dir lookups in resolveClaudeSpawnContext (spawn-mode resolution
     // and the API-resume sanitizer) must see the same env the child will, and
     // both layers are applied again at spawn further down.
-    const allConfigs = agentConfigsStore.get('configs', {});
-    const agentConfigValues = allConfigs[config.toolType] || {};
     const globalShellEnvVars = settingsStore.get('shellEnvVars', {});
+    if ([agent?.defaultEnvVars, agentConfigValues.customEnvVars, globalShellEnvVars].some(hasGuardianEnv)) {
+        return rejectSecuritySpawn(deps, config.sessionId, 'Guardian 审核进程不能递归启动智能体。');
+    }
     const claudeEnvLayers = {
         agentDefaultEnvVars: agent?.defaultEnvVars,
         globalShellEnvVars,
         agentCustomEnvVars: agentConfigValues.customEnvVars,
         sessionCustomEnvVars: config.sessionCustomEnvVars,
     };
-    const claudeContext = await (0, resolve_claude_spawn_context_1.resolveClaudeSpawnContext)(config, agent, {
+    // Delay transcript writes until the launch policy (including confirmation) permits this resume.
+    const claudeContext = replayContext ?? await (0, resolve_claude_spawn_context_1.resolveClaudeSpawnContext)(
+        managed && config.agentSessionId ? { ...config, agentSessionId: undefined } : config, agent, {
         sessionsStore: deps.sessionsStore,
         settingsStore,
         envLayers: claudeEnvLayers,
     });
     const { baseSessionId, claudeResolvedMode, resolvedMaestroPBinPath, resolvedConfigDirKey, isClaudeCode, isSshEnabled, } = claudeContext;
-    let finalArgs = (0, agent_args_1.buildAgentArgs)(agent, {
-        baseArgs: config.args,
-        prompt: config.prompt,
-        cwd: config.cwd,
-        readOnlyMode: config.readOnlyMode,
-        modelId: config.modelId,
-        yoloMode: config.yoloMode,
-        permissionMode: config.permissionMode,
-        agentSessionId: config.agentSessionId,
-        additionalDirectories: config.sessionAdditionalDirectories,
-    });
-    // ========================================================================
-    // Apply agent config options and session overrides
-    // Session-level overrides take precedence over agent-level config
-    // ========================================================================
-    const configResolution = (0, agent_args_1.applyAgentConfigOverrides)(agent, finalArgs, {
+    const overrides = {
         agentConfigValues,
         sessionCustomModel: config.sessionCustomModel,
         sessionCustomEffort: config.sessionCustomEffort,
         sessionCustomArgs: config.sessionCustomArgs,
         sessionCustomEnvVars: config.sessionCustomEnvVars,
-    });
-    finalArgs = configResolution.args;
+        permissionMode: provider ? permissionMode : config.permissionMode,
+        readOnlyMode: permissionMode === 'readonly',
+    };
+    let plan, configResolution;
+    if (managed) {
+        let guards = execution.guards;
+        if (agent.id === 'codex' && process.platform === 'win32' && permissionMode !== 'full'
+            && !guards.codexSandboxReadiness) {
+            guards = { ...guards, codexSandboxReadiness: await security.probeCodexSandbox().catch(() => undefined) };
+        }
+        plan = await security.resolveAgentLaunchPolicy({
+            ...launchContext, agent, capabilities: agent.capabilities, permissionMode,
+            dataDir, cwd: config.cwd, policyConfig: boundary.effectiveDirs.policyConfig,
+            baseArgs: config.args, prompt: config.prompt, agentSessionId: config.agentSessionId,
+            sessionAdditionalDirectories: config.sessionAdditionalDirectories, modelId: config.modelId,
+            claudeResolvedMode, overrides, relayContext: { sessionId: config.sessionId,
+                tabId: config.tabId, userDataDir: dataDir, execPath: process.execPath },
+        }, {
+            guards, buildAgentArgs: agent_args_1.buildAgentArgs,
+            applyAgentConfigOverrides: agent_args_1.applyAgentConfigOverrides,
+            confirmBoundary: current => confirmDesktopBoundary(current, getMainWindow),
+            preparePermissionRelayArgs: execution.preparePermissionRelayArgs?.bind(execution) ?? permission_relay_1.preparePermissionRelayArgs,
+        });
+        for (const warning of plan.warnings) reportSecurityNotice(deps, config.sessionId, warning);
+        if (plan.blocked || plan.decision !== 'allow' || plan.cwd !== boundary.resolvedCwd) {
+            return rejectSecuritySpawn(deps, config.sessionId, plan.reason || '智能体工作目录已改变，请重新启动。', plan);
+        }
+        const dispatchMethod = plan.bindHeadlessArgs ? 'spawnHeadless' : 'spawn';
+        if (typeof execution[dispatchMethod] !== 'function') {
+            return rejectSecuritySpawn(deps, config.sessionId, '本机执行器无法按本次审核策略启动或监护该智能体。');
+        }
+        config = { ...config, cwd: plan.cwd, permissionMode, sessionAdditionalDirectories: plan.promptDirs };
+        if (isClaudeCode && claudeResolvedMode === 'api' && config.agentSessionId) {
+            const configDirKey = resolvedConfigDirKey ?? require('../../../stores/claudeUsageStore')
+                .resolveConfigDirKey(require('../../../agents/claudeSpawnCore').mergeClaudeSpawnEnvLayers(claudeEnvLayers));
+            (0, claude_transcript_sanitize_1.sanitizeClaudeTranscriptBeforeApiResume)({
+                configDirKey, cwd: config.cwd, agentSessionId: config.agentSessionId, sessionId: config.sessionId,
+            });
+        }
+        configResolution = plan;
+    } else {
+        let baseArgs = config.args;
+        if (provider && permissionMode !== 'full') {
+            const stock = agent.args ?? [];
+            const supplied = baseArgs ?? stock;
+            const extras = stock.every((arg, index) => supplied[index] === arg) ? supplied.slice(stock.length) : supplied;
+            const cleaned = security.stripConflictingSecurityCustomArgs(agent.id, permissionMode, extras);
+            if (cleaned.length !== extras.length) {
+                reportSecurityNotice(deps, config.sessionId, '已移除 启动基础参数中与权限模式冲突的选项。');
+            }
+            baseArgs = [...stock, ...cleaned];
+        }
+        const effectiveAgent = nativeScope?.dshRelaxed
+            ? { ...agent, standardArgs: ['--permission-mode', 'danger-full-access'] }
+            : agent;
+        const args = (0, agent_args_1.buildAgentArgs)(effectiveAgent, {
+            baseArgs, prompt: config.prompt, cwd: config.cwd, readOnlyMode: config.readOnlyMode,
+            modelId: config.modelId, yoloMode: config.yoloMode, permissionMode: overrides.permissionMode,
+            agentSessionId: config.agentSessionId, additionalDirectories: config.sessionAdditionalDirectories,
+        });
+        configResolution = (0, agent_args_1.applyAgentConfigOverrides)(effectiveAgent, args, overrides);
+    }
+    let finalArgs = configResolution.args;
     if (configResolution.modelSource === 'session' && config.sessionCustomModel) {
         logger_1.logger.debug(`Using session-level model for ${config.toolType}`, LOG_CONTEXT, {
             model: config.sessionCustomModel,
@@ -345,6 +496,7 @@ async function handleProcessSpawn(config, deps) {
                     });
                 }, 30000);
             }
+            execution?.bindPluginArgs?.(mcpInjection.globalArgs);
             finalArgs = [...mcpInjection.globalArgs, ...finalArgs];
             effectiveCustomEnvVars = {
                 ...(effectiveCustomEnvVars || {}),
@@ -363,7 +515,7 @@ async function handleProcessSpawn(config, deps) {
     // or the interactive (maestro-p/TUI) path, which renders its own
     // native prompts.
     // ========================================================================
-    if (isClaudeCode && claudeResolvedMode === 'api' && config.permissionMode === 'standard') {
+    if (!managed && isClaudeCode && claudeResolvedMode === 'api' && permissionMode === 'standard') {
         if (isSshEnabled) {
             // Fail loud: never silently downgrade to full/unsafe over SSH.
             // The relay socket is local-only, so it cannot mediate a remote
@@ -425,6 +577,11 @@ async function handleProcessSpawn(config, deps) {
     let systemPromptTempFile;
     const isSshSession = config.sessionSshRemoteConfig?.enabled;
     const isResume = !!config.agentSessionId;
+    const launchScope = nativeScope ?? (managed && plan);
+    const scopeForPrompt = launchScope && { ...launchScope, agentId:config.toolType, permissionMode, platform:process.platform };
+    if (scopeForPrompt && (config.prompt || config.appendSystemPrompt)) {
+        config = { ...config, appendSystemPrompt:applyLaunchScopeToPrompt(config.appendSystemPrompt || '', scopeForPrompt) };
+    }
     if (config.appendSystemPrompt) {
         if (agent?.capabilities?.supportsAppendSystemPrompt) {
             if ((0, platformDetection_1.isWindows)() && !isSshSession) {
@@ -464,6 +621,10 @@ async function handleProcessSpawn(config, deps) {
             }
         }
         else if (isResume) {
+            if (scopeForPrompt && effectivePrompt) {
+                const scopeText = applyLaunchScopeToPrompt('', scopeForPrompt);
+                effectivePrompt = (0, embeddedSystemPrompt_1.embedSystemPromptInPrompt)(scopeText, effectivePrompt);
+            }
             // Resume path for agents without native --append-system-prompt:
             // the system prompt was embedded in the first user turn at initial
             // spawn and is preserved in the agent's session transcript. Skip
@@ -660,7 +821,8 @@ async function handleProcessSpawn(config, deps) {
     // On Windows (except SSH), always use shell execution for agents
     // This avoids cmd.exe command line length limits (~8191 chars) which can cause
     // "Die Befehlszeile ist zu lang" errors with long prompts
-    if ((0, platformDetection_1.isWindows)() && !config.sessionSshRemoteConfig?.enabled) {
+    const nativeAgy = plan?.protectionLevel === 'provider_sandbox' && agent?.id === 'antigravity';
+    if (!nativeAgy && (0, platformDetection_1.isWindows)() && !config.sessionSshRemoteConfig?.enabled) {
         // Use expanded environment with custom env vars to ensure PATH includes all binary locations
         const expandedEnv = (0, pathUtils_1.buildExpandedEnv)(customEnvVarsToPass);
         // The expanded env carries every INHERITED variable, and custom vars are
@@ -843,7 +1005,7 @@ async function handleProcessSpawn(config, deps) {
             });
         }
     }
-    const result = processManager.spawn({
+    const spawnConfig = {
         ...config,
         command: commandToSpawn,
         args: argsToSpawn,
@@ -882,7 +1044,14 @@ async function handleProcessSpawn(config, deps) {
         sshRemoteCommand,
         // Extra dirs to prepend to spawn PATH (local non-SSH only)
         extraPathDirs: localAgentBinDir ? [localAgentBinDir] : undefined,
-    });
+    };
+    if (nativeScope) {
+        try { assertLocalScopeCurrent(scopeInput, nativeScope); }
+        catch (error) { return rejectSecuritySpawn(deps, config.sessionId, error.message); }
+    }
+    const result = managed
+        ? await (0, agent_args_1.dispatchGuardedAgent)(execution, plan, spawnConfig, execution.signal)
+        : processManager.spawn(spawnConfig);
     // The prime outran the spawn cap, so the process started without a usable
     // catalog and its first usage event carries the 200k fallback. Close the loop:
     // when the prime lands, re-emit that turn's usage with the real window instead
@@ -915,7 +1084,7 @@ async function handleProcessSpawn(config, deps) {
     // (cached, so once per folder in a while, not once per turn) and hand them
     // to the renderer on the same channel the init event uses. Local only: the
     // probe would run this machine's claude, not the remote host's.
-    if (interactiveClaudeBinPath && !sshRemoteUsed && safeSend) {
+    if (!managed && interactiveClaudeBinPath && !sshRemoteUsed && safeSend) {
         // The probe runs claude itself, never maestro-p driving claude, so the
         // wrapper's pointer is stripped from the FINAL env: it can arrive through
         // the user's custom vars or be inherited from whatever launched Maestro.
@@ -932,7 +1101,7 @@ async function handleProcessSpawn(config, deps) {
     // quota hit mid-turn), the controller re-spawns the same prompt
     // under `claude --print` so the user sees one continuous response
     // after a single visible mode switch.
-    if (claudeResolvedMode === 'interactive' &&
+    if (result.success && claudeResolvedMode === 'interactive' &&
         resolvedMaestroPBinPath &&
         resolvedConfigDirKey &&
         deps.interactiveReplayController &&
@@ -970,6 +1139,18 @@ async function handleProcessSpawn(config, deps) {
                 }
                 catch {
                     // Best-effort: stale agentSessionId is fine; resume will fall back to a new session.
+                }
+                if (managed) {
+                    // The replay controller otherwise sends the returned config straight
+                    // to ProcessManager. Dispatch the API replay through a new policy
+                    // decision and executor instead. The controller accepts null as handled.
+                    const replay = { ...originalConfig, prompt, agentSessionId: freshAgentSessionId,
+                        sessionAdditionalDirectories: requestedDirs,
+                        command: originalAgent.apiCommand ?? 'claude', args: originalAgent.apiModeArgs ?? originalConfig.args };
+                    void handleProcessSpawn(replay, deps, { ...claudeContext, claudeResolvedMode: 'api',
+                        claudeResolvedReason: 'limit', resolvedMaestroPBinPath: null, claudeDecisionRealBinPath: undefined })
+                        .catch(error => reportSecurityNotice(deps, replay.sessionId, error.message));
+                    return null;
                 }
                 // Sanitize the transcript we're about to `--resume` before the API
                 // turn re-sends it (see helper for the full thinking-block 400

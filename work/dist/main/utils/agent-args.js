@@ -4,7 +4,11 @@ exports.buildAgentArgs = buildAgentArgs;
 exports.buildAdditionalDirArgs = buildAdditionalDirArgs;
 exports.applyAgentConfigOverrides = applyAgentConfigOverrides;
 exports.getContextWindowValue = getContextWindowValue;
+exports.prepareDelegatedLaunch = prepareDelegatedLaunch;
+exports.dispatchGuardedAgent = dispatchGuardedAgent;
 const logger_1 = require("./logger");
+const { stripConflictingSecurityCustomArgs } = require("../security/guardian/agent-custom-args");
+const managedProviders = new Set(['codex', 'deepseek-harness', 'claude-code', 'antigravity']);
 const LOG_CONTEXT = '[AgentArgs]';
 /** Parse a space-separated custom args string into an array, respecting quoted segments. */
 function parseCustomArgs(customArgs) {
@@ -151,14 +155,20 @@ function buildAgentArgs(agent, options) {
     }
     else if (isReadOnly) {
         if (agent.readOnlyArgs) {
-            finalArgs = [...finalArgs, ...agent.readOnlyArgs];
+            const readOnlyArgs = agent.id === 'codex' && !inBatchMode
+                ? agent.readOnlyArgs.filter(arg => arg !== '--skip-git-repo-check')
+                : agent.readOnlyArgs;
+            finalArgs.push(...readOnlyArgs);
         }
         if (agent.readOnlyCliEnforced === false) {
             logger_1.logger.warn(`Agent ${agent.name}: read-only mode requested but no CLI-level enforcement available`, LOG_CONTEXT, { agentId: agent.id });
         }
     }
     else if (agent.standardArgs) {
-        finalArgs.push(...agent.standardArgs);
+        const standardArgs = agent.id === 'codex' && !inBatchMode
+            ? agent.standardArgs.filter(arg => arg !== '--skip-git-repo-check')
+            : agent.standardArgs;
+        finalArgs.push(...standardArgs);
     }
     if (options.modelId && agent.modelArgs) {
         finalArgs = [...finalArgs, ...agent.modelArgs(options.modelId)];
@@ -193,7 +203,7 @@ function buildAgentArgs(agent, options) {
     // append after this function returns.
     return [
         ...dedupedArgs,
-        ...buildAdditionalDirArgs(agent, options.additionalDirectories),
+        ...buildAdditionalDirArgs(agent, isReadOnly && managedProviders.has(agent.id) ? [] : options.additionalDirectories),
         ...resumeArgs,
     ];
 }
@@ -211,6 +221,161 @@ function buildAdditionalDirArgs(agent, dirs) {
         return [];
     }
     return agent.additionalDirArgs(dirs);
+}
+
+/** A ProcessManager executor registers the child; the AGY watchdog owns its actual startup. */
+function dispatchGuardedAgent(execution, plan, spec, signal) {
+    const agySandbox = plan.protectionLevel === 'provider_sandbox' && plan.agent?.id === 'antigravity';
+    if (agySandbox && !plan.bindHeadlessArgs) throw new Error('Antigravity 启动缺少看门狗。');
+    if (!plan.bindHeadlessArgs) return execution.spawn(spec, plan, signal);
+    if (typeof execution.spawnHeadless !== 'function') {
+        throw new Error('Antigravity 执行器未提供可监管的无头进程启动接口。');
+    }
+    const stream = spec.args.some((arg, index) => arg === '--input-format' && spec.args[index + 1] === 'stream-json');
+    const argv = stream || spec.promptAlreadyInArgs ? spec.args : [...spec.args, ...spec.promptArgs(spec.prompt)];
+    if (agySandbox) return execution.spawnHeadless(spec, argv, signal);
+    const watchdog = plan.bindHeadlessArgs(argv);
+    let child, stop, canStart = true;
+    try {
+        const result = execution.spawnHeadless(spec, owned => {
+            if (!canStart) throw new Error('本次 Antigravity 启动授权已结束。');
+            canStart = false;
+            stop = owned.stopOwned;
+            child = watchdog.startHeadless({ ...owned, signal, stdin: stream ? 'pipe' : 'ignore' });
+            return child;
+        });
+        if (!child || !result?.success) throw new Error('Antigravity 执行器未完成受监管的进程注册。');
+        return result;
+    } catch (error) {
+        if (child) stop(child, 'registrationFailed');
+        throw error;
+    } finally {
+        canStart = false;
+    }
+}
+
+/** Resolve unattended turns before handing off the final spawn spec. */
+async function prepareDelegatedLaunch(options, host) {
+    const { nativeLaunchDirectories, nativeModeDenial, requestsVerifiedExecutor, requestedLaunchProtection, authorizeLocalManagedLaunch } = require('../security/local-managed-launch');
+    const unsupported = nativeModeDenial(options.agent.id, options.permissionMode);
+    if (unsupported) throw Object.assign(new Error(unsupported.reason), { code: unsupported.code });
+    if (!options.isSshEnabled && requestedLaunchProtection(options).requireHostIsolation) {
+        throw new Error('所选执行端无法提供宿主隔离。');
+    }
+    const { evaluateCliSpawnBoundary, resolveAgentLaunchPolicy, getSecurityRuntime } = require('../security/runtime');
+    const { agent, cwd, permissionMode, additionalDirectories = [], isSshEnabled } = options;
+    if (process.env.MAESTRO_SECURITY_GUARDIAN === '1') {
+        throw new Error('Guardian 审核进程不能委派新的智能体。');
+    }
+    if (!isSshEnabled && (typeof cwd !== 'string' || cwd.includes('\0') || !require('node:path').isAbsolute(cwd))) {
+        throw new Error('启动工作目录必须是有效的绝对路径。');
+    }
+    if (!isSshEnabled && managedProviders.has(agent.id) && !requestsVerifiedExecutor(options)) {
+        const dataDir = permissionMode === 'full' ? undefined : host.dataDir ?? getSecurityRuntime().dataDir;
+        const dirs = nativeLaunchDirectories({ ...options, dataDir });
+        const plan = await resolveAgentLaunchPolicy({ ...options, additionalDirectories: dirs, forceBatchMode:true,
+            dataDir, overrides: { ...options.overrides, permissionMode, readOnlyMode: permissionMode === 'readonly' } },
+            { buildAgentArgs, applyAgentConfigOverrides });
+        if (plan.blocked) throw Object.assign(new Error(plan.reason), {code:plan.code});
+        if (agent.id === 'claude-code' && permissionMode === 'standard' &&
+            options.claudeResolvedMode !== 'interactive' && host.preparePermissionRelayArgs) {
+            const relay = await host.preparePermissionRelayArgs(options.relayContext ?? {
+                sessionId: options.sessionId, tabId: options.sessionId, userDataDir: dataDir, execPath:process.execPath,
+            });
+            plan.args.push(...relay);
+        }
+        return { ...plan, promptDirs: [{path:cwd, read:true, write:permissionMode !== 'readonly'}, ...dirs] };
+    }
+    const runtime = isSshEnabled ? undefined : getSecurityRuntime({ dataDir: host.dataDir, getProcessManager: host.getProcessManager });
+    const requestedDirs = [...additionalDirectories, ...[options.groupWorkspaceDir, options.groupChatFolder].filter(Boolean)];
+    const boundary = evaluateCliSpawnBoundary({
+        agentId: agent.id, cwd, additionalDirs: requestedDirs,
+        permissionMode, isSshEnabled, dataDir: runtime?.dataDir,
+    });
+    for (const warning of boundary.warnings) host.warn?.(warning);
+    if (boundary.blocked || boundary.requiresConfirmation) throw new Error(boundary.reason);
+    if (options.sourceDirectory && !isSshEnabled) {
+        const source = evaluateCliSpawnBoundary({ agentId: agent.id, cwd: options.sourceDirectory,
+            policyConfig: boundary.effectiveDirs.policyConfig, dataDir: runtime.dataDir,
+            permissionMode: options.writeSource ? permissionMode : 'readonly' });
+        if (source.blocked || source.requiresConfirmation) throw new Error(source.reason);
+    }
+    const overrides = { ...options.overrides, permissionMode, readOnlyMode: permissionMode === 'readonly' };
+    if (isSshEnabled || !managedProviders.has(agent.id)) {
+        // SSH grants belong to the selected remote. Never synthesize local default roots for it.
+        if (isSshEnabled && permissionMode === 'readonly' && agent.id === 'antigravity') {
+            throw new Error('Antigravity 没有原生只读模式，当前 SSH 执行端无法提供只读隔离。');
+        }
+        let dirs = additionalDirectories;
+        if (!isSshEnabled) {
+            // Other providers keep only their existing explicit grants. Expanding their native
+            // permissions to every policy root would require a provider-specific executor.
+            const { resolvePhysicalPath } = require('../security/policy/path-boundary');
+            const path = require('node:path');
+            const explicit = new Set();
+            for (const entry of requestedDirs) {
+                const dir = typeof entry === 'string' ? entry : entry?.path;
+                if (typeof dir !== 'string' || !dir.trim() || (typeof entry === 'object' && entry.write !== true)) continue;
+                try {
+                    const physical = resolvePhysicalPath(path.resolve(boundary.resolvedCwd, dir));
+                    explicit.add(process.platform === 'win32' ? physical.toLowerCase() : physical);
+                } catch { /* Unresolvable grants were already excluded by the boundary. */ }
+            }
+            dirs = boundary.effectiveDirs.cliAddDirs.filter(entry =>
+                explicit.has(process.platform === 'win32' ? entry.path.toLowerCase() : entry.path));
+        }
+        if (permissionMode === 'readonly') dirs = [];
+        if (isSshEnabled && agent.id === 'deepseek-harness' && permissionMode === 'standard' &&
+            (!options.remotePlatform || options.remotePlatform === 'win32')) {
+            dirs = [];
+            host.warn?.('DSH 远端平台未确认支持额外 workspace-write 目录，仅使用远端 cwd。');
+        }
+        const args = buildAgentArgs(agent, { ...options, baseArgs: agent.args, cwd: boundary.resolvedCwd || cwd,
+            additionalDirectories: dirs, agentSessionId: undefined, forceBatchMode: true });
+        const config = applyAgentConfigOverrides(agent, args, overrides);
+        if (options.agentSessionId && agent.resumeArgs) {
+            if (typeof options.agentSessionId !== 'string' || !/^[\w][\w.:-]{0,255}$/.test(options.agentSessionId)) {
+                throw new Error('会话标识无效。');
+            }
+            config.args.push(...agent.resumeArgs(options.agentSessionId));
+        }
+        return { ...config, cwd: boundary.resolvedCwd || cwd, permissionMode, promptDirs: boundary.effectiveDirs?.promptDirs };
+    }
+    const owner = host.prepareSecurityLaunch ? host : runtime;
+    const gate = authorizeLocalManagedLaunch({ ...options, agentId: agent.id, mode: permissionMode,
+        workDir: boundary.resolvedCwd, dataDir: runtime.dataDir });
+    if (gate.blocked) throw Object.assign(new Error(gate.reason), { code: gate.code });
+    const prepare = owner.prepareSecurityLaunch;
+    const execution = typeof prepare === 'function'
+        ? await prepare.call(owner, { ...options, agentId: agent.id, dataDir: runtime.dataDir,
+            cwd: boundary.resolvedCwd, boundary, protectionContext: gate.protectionContext })
+        : undefined;
+    const method = agent.id === 'antigravity' && host.dispatchMethod === 'spawn' ? 'spawnHeadless' : host.dispatchMethod;
+    if (typeof execution?.[method] !== 'function') {
+        throw new Error('启动端未提供绑定本次策略的受控执行方法。');
+    }
+    let guards = execution.guards;
+    if (agent.id === 'codex' && process.platform === 'win32' && !guards?.codexSandboxReadiness) {
+        guards = { ...guards, codexSandboxReadiness: await runtime.codexSandboxProbe.check().catch(() => undefined) };
+    }
+    const launch = await resolveAgentLaunchPolicy({
+        ...options, cwd: boundary.resolvedCwd, policyConfig: boundary.effectiveDirs.policyConfig,
+        dataDir: runtime.dataDir, overrides, forceBatchMode: true,
+        relayContext: options.relayContext ?? { sessionId: options.sessionId, tabId: options.sessionId,
+            userDataDir: runtime.dataDir, execPath: process.execPath },
+    }, {
+        buildAgentArgs, applyAgentConfigOverrides, guards,
+        preparePermissionRelayArgs: execution?.preparePermissionRelayArgs?.bind(execution) ?? host.preparePermissionRelayArgs,
+    });
+    for (const warning of launch.warnings) {
+        if (!boundary.warnings.includes(warning)) host.warn?.(warning);
+    }
+    if (launch.blocked) throw Object.assign(new Error(launch.reason), { code: launch.code });
+    if (launch.cwd !== boundary.resolvedCwd ||
+        JSON.stringify(launch.promptDirs) !== JSON.stringify(boundary.effectiveDirs.promptDirs)) {
+        throw new Error('绑定执行器期间目录已改变，请重新启动。');
+    }
+    return { ...launch, execution };
 }
 /** Apply agent configuration overrides (custom args, env vars, model selection) to base args. */
 function applyAgentConfigOverrides(agent, baseArgs, overrides) {
@@ -276,7 +441,12 @@ function applyAgentConfigOverrides(agent, baseArgs, overrides) {
         : agentConfigValues.customArgs
             ? 'agent'
             : 'none';
-    let parsedCustomArgs = stripFlags(parseCustomArgs(effectiveCustomArgs), readOnlyPinnedFlags, readOnlyValueTakingFlags);
+    const permissionMode = overrides.permissionMode ?? (overrides.readOnlyMode ? 'readonly' : 'standard');
+    let parsedCustomArgs = parseCustomArgs(effectiveCustomArgs);
+    if (managedProviders.has(agent?.id) && permissionMode !== 'full') {
+        parsedCustomArgs = stripConflictingSecurityCustomArgs(agent.id, permissionMode, parsedCustomArgs);
+    }
+    parsedCustomArgs = stripFlags(parsedCustomArgs, readOnlyPinnedFlags, readOnlyValueTakingFlags);
     // A saved dropdown choice supersedes an older handwritten flag for that
     // setting. Keep other custom flags and preserve legacy args when inheriting.
     if (agent?.id === 'antigravity') {

@@ -57,10 +57,10 @@ function registerSystemHandlers(deps) {
                 ? path.join(process.env.LOCALAPPDATA, 'Maestro', 'solidworks-mcp-venv', 'Scripts', 'python.exe')
                 : null,
             // 兼容本机既有安装；其他机器不存在时自动忽略
-            'D:\\Codex\\tools\\solidworks-mcp-venv\\Scripts\\python.exe',
+            'D:\\Projects\\tools\\solidworks-mcp-venv\\Scripts\\python.exe',
         ].filter(Boolean),
         serverCandidates: [
-            'D:\\Codex\\tools\\solidworks-automation-v2.2.0\\mcp-server\\server.py',
+            'D:\\Projects\\tools\\solidworks-automation-v2.2.0\\mcp-server\\server.py',
         ],
         onProgress: (payload) => {
             const win = getMainWindow();

@@ -401,7 +401,9 @@ function substituteTemplateVariables(template, context) {
         CWD: session.cwd,
         // Renders the whole "## Additional Directories" section, or '' when the
         // agent has no grants - an empty heading reads like a failed load.
-        ADDITIONAL_DIRECTORIES: (0, additionalDirectories_1.formatAdditionalDirectoriesForPrompt)(session.additionalDirectories),
+        ADDITIONAL_DIRECTORIES: context.launchScope
+            ? (0, additionalDirectories_1.formatLaunchScopeForPrompt)(context.launchScope)
+            : (0, additionalDirectories_1.formatAdditionalDirectoriesForPrompt)(session.additionalDirectories),
         AUTORUN_FOLDER: autoRunFolder ||
             session.autoRunFolderPath ||
             `${session.fullPath || session.projectRoot || session.cwd}/.maestro/playbooks`,

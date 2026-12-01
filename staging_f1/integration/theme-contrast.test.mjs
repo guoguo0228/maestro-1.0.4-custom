@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 import {
   buildThemePalette,
@@ -10,9 +9,7 @@ import {
   parseColor,
 } from '../../work/dist/renderer/assets/solidworks-setup-ui.mjs';
 
-const SESSION_STORE = fileURLToPath(
-  new URL('../../work/dist/renderer/assets/sessionStore-BOfv1dld.js', import.meta.url),
-);
+const SESSION_STORE = new URL('../../work/dist/renderer/assets/sessionStore-BOfv1dld.js', import.meta.url);
 
 function loadThemes() {
   const text = fs.readFileSync(SESSION_STORE, 'utf8');

@@ -3940,104 +3940,9 @@ var init_jsonUtils = __esm({
 });
 
 // src/shared/syncPath.ts
-function isValidSyncPath(customPath) {
-  if (!path3.isAbsolute(customPath)) {
-    console.error(`Custom sync path must be absolute: ${customPath}`);
-    return false;
-  }
-  if (customPath.includes("\0")) {
-    console.error(`Custom sync path contains null bytes: ${customPath}`);
-    return false;
-  }
-  const segments = customPath.split(/[/\\]/);
-  if (segments.includes("..")) {
-    console.error(`Custom sync path contains traversal sequences: ${customPath}`);
-    return false;
-  }
-  const normalizedPath = path3.normalize(customPath);
-  const minPathLength = isWindows() ? 4 : 5;
-  if (normalizedPath.length < minPathLength) {
-    console.error(`Custom sync path is too short: ${customPath}`);
-    return false;
-  }
-  if (isWindows()) {
-    const reservedNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-    const pathSegments = normalizedPath.split(/[/\\]/);
-    for (const segment of pathSegments) {
-      const baseName = segment.split(".")[0];
-      if (reservedNames.test(baseName)) {
-        console.error(`Custom sync path contains Windows reserved name: ${customPath}`);
-        return false;
-      }
-    }
-  }
-  const sensitiveRoots = isWindows() ? [
-    "\\Windows",
-    "\\Program Files",
-    "\\Program Files (x86)",
-    "\\System",
-    "\\System32",
-    "\\SysWOW64"
-  ] : ["/bin", "/sbin", "/usr/bin", "/usr/sbin", "/etc", "/var", "/tmp", "/dev", "/proc", "/sys"];
-  const lowerPath = normalizedPath.toLowerCase();
-  if (isWindows()) {
-    for (const sensitive of sensitiveRoots) {
-      const sensitiveLower = sensitive.toLowerCase();
-      const drivePattern = /^[a-z]:/i;
-      if (drivePattern.test(lowerPath)) {
-        const pathWithoutDrive = lowerPath.slice(2);
-        if (pathWithoutDrive === sensitiveLower || pathWithoutDrive.startsWith(sensitiveLower + "\\")) {
-          console.error(`Custom sync path cannot be in sensitive system directory: ${customPath}`);
-          return false;
-        }
-      }
-    }
-  } else {
-    for (const sensitive of sensitiveRoots) {
-      if (lowerPath === sensitive || lowerPath.startsWith(sensitive + "/")) {
-        console.error(`Custom sync path cannot be in sensitive system directory: ${customPath}`);
-        return false;
-      }
-    }
-  }
-  return true;
-}
 function resolveSyncDir(userDataDir) {
-  let raw;
-  try {
-    raw = fs2.readFileSync(path3.join(userDataDir, BOOTSTRAP_STORE_FILE), "utf-8");
-  } catch (error3) {
-    if (error3.code === "ENOENT") {
-      return userDataDir;
-    }
-    throw error3;
-  }
-  let customPath;
-  try {
-    customPath = parseJsonWithBom(raw)?.customSyncPath;
-  } catch {
-    return userDataDir;
-  }
-  if (typeof customPath !== "string" || customPath.length === 0) {
-    return userDataDir;
-  }
-  if (!isValidSyncPath(customPath) || !fs2.existsSync(customPath)) {
-    return userDataDir;
-  }
-  return customPath;
+  return cliMainModule("../shared/syncPath").resolveSyncDir(userDataDir);
 }
-var fs2, path3, BOOTSTRAP_STORE_FILE;
-var init_syncPath = __esm({
-  "src/shared/syncPath.ts"() {
-    "use strict";
-    fs2 = __toESM(require("fs"));
-    path3 = __toESM(require("path"));
-    init_platformDetection();
-    init_jsonUtils();
-    BOOTSTRAP_STORE_FILE = "maestro-bootstrap.json";
-  }
-});
-
 // src/shared/userDataDir.ts
 function platformRoot(platform6, home, env2) {
   if (platform6 === "darwin") return path4.join(home, "Library", "Application Support");
@@ -4520,7 +4425,6 @@ var init_storage = __esm({
     fs4 = __toESM(require("fs"));
     path5 = __toESM(require("path"));
     init_history();
-    init_syncPath();
     init_userDataDir();
     SYNCED_STORE_FILES = /* @__PURE__ */ new Set([
       "maestro-sessions.json",
@@ -70689,7 +70593,28 @@ ${stdout}`;
 });
 
 // src/main/parsers/parser-factory.ts
+// Development checkout and packaged plain-Node launchers use the same version of the
+// desktop modules. Phase 2.2B packages the closure under app.asar.unpacked/dist.
+function cliMainPath(name) {
+  const path = require("node:path");
+  const base = path.basename(__dirname) === "cli" && path.basename(path.dirname(__dirname)) === "dist"
+    ? path.join(__dirname, "..", "main")
+    : path.join(__dirname, process.versions.electron ? "app.asar" : "app.asar.unpacked", "dist", "main");
+  return path.join(base, name);
+}
+function cliMainModule(name) {
+  const filename = cliMainPath(name);
+  try {
+    return require(filename);
+  } catch (error) {
+    throw new Error(`Maestro CLI could not load the matching runtime module ${name} at ${filename}: ${error.message}`);
+  }
+}
 function createOutputParser(agentId) {
+  if (agentId === "deepseek-harness") {
+    const { DeepSeekHarnessOutputParser } = cliMainModule("parsers/deepseek-harness-output-parser");
+    return new DeepSeekHarnessOutputParser();
+  }
   const factory = PARSER_CONSTRUCTORS[agentId];
   return factory ? factory() : null;
 }
@@ -70872,16 +70797,12 @@ var init_definitions = __esm({
         // Base args for interactive mode (no flags that are exec-only)
         args: [],
         // Codex CLI argument builders
-        // Batch mode: codex [-C dir] exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check [resume <id>] -- "prompt"
-        // Read-only mode: codex [-C dir] exec --json --sandbox read-only --skip-git-repo-check [resume <id>] -- "prompt"
-        // `-C` is a root-level global flag and MUST appear before the `exec` subcommand
-        // or Codex silently ignores it (see #959). buildAgentArgs prepends workingDirArgs accordingly.
-        // Sandbox modes:
-        //   - Default (YOLO): --dangerously-bypass-approvals-and-sandbox (full system access, required by Maestro)
-        //   - Read-only: --sandbox read-only (can only read files)
+        // -C precedes exec. Directory grants precede resume. Only explicit full mode grants bypass.
         batchModePrefix: ["exec"],
         // Codex uses 'exec' subcommand for batch mode
-        batchModeArgs: ["--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check"],
+        batchModeArgs: ["--skip-git-repo-check"],
+        standardArgs: ["--approve-for-me", "--skip-git-repo-check"],
+        fullAccessArgs: ["--dangerously-bypass-approvals-and-sandbox"],
         // Args only valid on 'exec' subcommand
         jsonOutputArgs: ["--json"],
         // JSON output format (must come before resume subcommand)
@@ -71011,17 +70932,35 @@ var init_definitions = __esm({
         ]
       },
       {
+        id: "deepseek-harness",
+        name: "DeepSeek Harness",
+        binaryName: "dsh",
+        command: "dsh",
+        args: ["--profile", "headless", "--approval-policy", "never"],
+        jsonOutputArgs: ["--json"],
+        stdinPromptArgs: ["-"],
+        resumeArgs: (id) => ["--session-id", id],
+        readOnlyArgs: ["--permission-mode", "read-only"],
+        readOnlyCliEnforced: true,
+        standardArgs: ["--permission-mode", "workspace-write"],
+        yoloModeArgs: ["--permission-mode", "danger-full-access"],
+        additionalDirArgs: (dirs) => repeatDirFlag("--add-dir", dirsWithWriteAccess(dirs)),
+        configOptions: [
+          { key: "model", type: "select", label: "模型", options: [""], default: "" },
+          { key: "effort", type: "select", label: "思考强度", options: [""], dynamic: true, default: "" }
+        ]
+      },
+      {
         id: "antigravity",
         name: "Antigravity CLI",
         binaryName: "agy",
         command: "agy",
         args: [],
         batchModePrefix: [],
-        // Headless mode soft-denies anything that would normally prompt (shell commands
-        // default to "Ask"), so a batch run without this flag stalls out on its first
-        // terminal tool call instead of failing loudly.
-        // https://antigravity.google/docs/cli/headless
-        batchModeArgs: ["--dangerously-skip-permissions"],
+        batchModeArgs: [],
+        standardArgs: ["--mode", "auto", "--sandbox"],
+        fullAccessArgs: ["--dangerously-skip-permissions"],
+        additionalDirArgs: (dirs) => repeatDirFlag("--add-dir", dirsWithWriteAccess(dirs)),
         jsonOutputArgs: ["--output-format", "stream-json"],
         // `agy -p "..." --conversation <id>` resumes a specific conversation. The id
         // comes back as `conversation_id` on every stream-json event.
@@ -71702,6 +71641,7 @@ var init_capabilities = __esm({
        * See .maestro/playbooks/Codex-Support.md for investigation details.
        */
       codex: {
+        supportsStandardPermissionMode: true,
         supportsResume: true,
         // exec resume <id> (v0.30.0+) - Verified
         supportsReadOnlyMode: true,
@@ -71824,7 +71764,18 @@ var init_capabilities = __esm({
        * so the agent ships as beta. Anything the docs do not state outright is left
        * false rather than guessed at.
        */
+      "deepseek-harness": {
+        ...DEFAULT_CAPABILITIES,
+        supportsStandardPermissionMode: true, supportsNoTools: false,
+        supportsModelSelection: true, supportsResume: true, supportsReadOnlyMode: true,
+        supportsJsonOutput: true, supportsSessionId: true, supportsUsageStats: true,
+        supportsBatchMode: true, requiresPromptToStart: true, supportsStreaming: true,
+        supportsResultMessages: true, supportsPromptViaStdin: true, supportsThinkingDisplay: true,
+        supportsContextMerge: true, supportsGroupChatModeration: true, usesJsonLineOutput: true,
+        usesCombinedContextWindow: true, supportsAdditionalDirectories: true
+      },
       antigravity: {
+        supportsStandardPermissionMode: true, supportsNoTools: false,
         supportsResume: true,
         // --conversation <id>
         supportsReadOnlyMode: false,
@@ -71874,7 +71825,7 @@ var init_capabilities = __esm({
         supportsProjectMemory: false,
         supportsPromptViaStdin: false,
         // Docs give the prompt as `-p "<text>"`; stdin delivery is unstated
-        supportsAdditionalDirectories: false,
+        supportsAdditionalDirectories: true,
         // No documented flag for extra workspace roots
         tokenSpeedMeasurement: "none"
         // step_update usage: per-step vs running total unverified against a live run
@@ -72780,8 +72731,12 @@ function applyAgentConfigOverrides(agent2, baseArgs, overrides) {
   }
   const effectiveCustomArgs = overrides.sessionCustomArgs ?? agentConfigValues.customArgs;
   let customArgsSource = overrides.sessionCustomArgs ? "session" : agentConfigValues.customArgs ? "agent" : "none";
+  const mode = overrides.permissionMode ?? (overrides.readOnlyMode ? "readonly" : "standard");
+  const userArgs = parseCustomArgs(effectiveCustomArgs);
   const parsedCustomArgs = stripFlags(
-    parseCustomArgs(effectiveCustomArgs),
+    isManagedCliAgent(agent2?.id) && mode !== "full" && userArgs.length
+      ? cliMainModule("security").stripConflictingSecurityCustomArgs(agent2.id, mode, userArgs)
+      : userArgs,
     readOnlyPinnedFlags,
     readOnlyValueTakingFlags
   );
@@ -72798,6 +72753,11 @@ function applyAgentConfigOverrides(agent2, baseArgs, overrides) {
       ...agentDefaultEnvVars || {},
       ...userEnvVars || {}
     };
+  }
+  if (agent2?.id === "deepseek-harness") {
+    const model = overrides.sessionCustomModel || agentConfigValues.model || "";
+    const effort = overrides.sessionCustomEffort || agentConfigValues.effort || "";
+    effectiveCustomEnvVars = { ...effectiveCustomEnvVars, MAESTRO_DSH_MODEL: model, MAESTRO_DSH_EFFORT: effort };
   }
   const hasEnvVars = effectiveCustomEnvVars && Object.keys(effectiveCustomEnvVars).length > 0;
   const customEnvSource = overrides.sessionCustomEnvVars ? "session" : agentConfigValues.customEnvVars ? "agent" : "none";
@@ -74746,7 +74706,7 @@ async function wrapSpawnWithSsh(config, sshConfig, sshStore) {
   });
   const remoteCommand = config.agentBinaryName || config.command;
   const isLargePrompt = config.prompt && config.prompt.length > 4e3;
-  if (config.prompt && isLargePrompt) {
+  if (config.prompt && (isLargePrompt || config.forceStdin)) {
     logger.info("Using stdin passthrough for large prompt in SSH remote execution", LOG_CONTEXT6, {
       promptLength: config.prompt.length,
       reason: "avoid-command-line-length-limit"
@@ -74848,6 +74808,7 @@ function resolveAgentOverrides(toolType, def, baseArgs, overrides, readOnlyMode)
     sessionCustomEffort: overrides.customEffort,
     sessionCustomArgs: overrides.customArgs,
     sessionCustomEnvVars: overrides.customEnvVars,
+    permissionMode: overrides.permissionMode,
     readOnlyMode
   });
   const userCustomEnvVars = overrides.customEnvVars ?? agentConfigValues.customEnvVars;
@@ -74963,35 +74924,88 @@ async function resolveSessionAgentCommand(toolType, sessionCustomPath) {
   });
   return resolved ?? await fallback();
 }
+function isManagedCliAgent(id) {
+  return ["claude-code", "codex", "deepseek-harness", "antigravity"].includes(id);
+}
+async function prepareCliAgentLaunch(def, cwd, prompt, agentSessionId, ssh, overrides, claudeResolvedMode) {
+  const security = cliMainModule("security");
+  const request = {
+    agent: def, capabilities: getAgentCapabilities(def.id), cwd, prompt, agentSessionId, maestroSessionId: overrides.maestroSessionId,
+    permissionMode: overrides.permissionMode, isSshEnabled: ssh, forceBatchMode: true,
+    entryPoint: "maestro-cli", dataDir: getConfigDir(), additionalDirectories: overrides.additionalDirectories, fallbackCwd: overrides.fallbackCwd,
+    claudeResolvedMode, relayContext: { sessionId: overrides.maestroSessionId, cwd, agentSessionId },
+    overrides: {
+      permissionMode: overrides.permissionMode, readOnlyMode: overrides.permissionMode === "readonly",
+      agentConfigValues: readAgentConfig(def.id), sessionCustomModel: overrides.customModel,
+      sessionCustomEffort: overrides.customEffort, sessionCustomArgs: overrides.customArgs,
+      sessionCustomEnvVars: overrides.customEnvVars
+    }
+  };
+  if (security.isGuardianContext({ env: process.env, sessionCustomEnvVars: overrides.customEnvVars }) ||
+      security.isGuardianContext({ sessionCustomEnvVars: request.overrides.agentConfigValues.customEnvVars })) {
+    throw new Error("Guardian cannot start a nested CLI agent.");
+  }
+  const boundary = overrides.boundary;
+  const { buildAgentArgs } = cliMainModule("utils/agent-args");
+  if (ssh) {
+    if (def.id === "antigravity" && request.permissionMode === "readonly") {
+      throw new Error("Antigravity requires an enforced remote read-only filesystem.");
+    }
+    if (agentSessionId != null && (typeof agentSessionId !== "string" || !/^[\w][\w.:-]{0,255}$/.test(agentSessionId))) {
+      throw new Error("Invalid provider session ID.");
+    }
+    // Remote permissions belong to the selected SSH host. Never send a local grant,
+    // desktop relay path or local cwd through this transport.
+    const agent = security.patchAgentDefinitionForSecurity(def);
+    const dirs = request.permissionMode === "readonly" || (def.id === "deepseek-harness" && request.permissionMode === "standard")
+      ? [] : request.additionalDirectories;
+    const baseArgs = buildAgentArgs(agent, { baseArgs: agent.args, cwd, permissionMode: request.permissionMode,
+      forceBatchMode: true, additionalDirectories: dirs });
+    const resolved = applyAgentConfigOverrides(agent, baseArgs, request.overrides);
+    if (agentSessionId) resolved.args.push(...agent.resumeArgs(agentSessionId));
+    if (def.id === "claude-code" && request.permissionMode === "standard" && claudeResolvedMode === "api") {
+      console.error("[maestro-cli] SSH Claude uses the remote provider's standard permissions. The desktop permission relay is local.");
+    }
+    return { ...resolved, cwd, remote: true };
+  }
+  request.cwd = boundary.resolvedCwd;
+  const runtime = security.getSecurityRuntime({ dataDir: request.dataDir });
+  const authorization = security.authorizeLocalManagedLaunch({ ...request, agentId: def.id,
+    mode: request.permissionMode, workDir: request.cwd, reconfirmation: overrides.reconfirmation });
+  if (authorization?.blocked) throw new Error(authorization.reason);
+  request.reconfirmation = overrides.reconfirmation;
+  const execution = await runtime.prepareSecurityLaunch?.({ ...request, agentId: def.id,
+    protectionContext: authorization?.protectionContext, boundary });
+  const plan = await security.resolveAgentLaunchPolicy(request, {
+    buildAgentArgs,
+    applyAgentConfigOverrides, guards: execution?.guards, remoteCliAddDirs: execution?.remoteCliAddDirs,
+    preparePermissionRelayArgs: execution?.preparePermissionRelayArgs?.bind(execution)
+  });
+  for (const warning of plan.warnings) console.error(`[maestro-cli] ${warning}`);
+  if (plan.blocked) throw new Error(plan.reason);
+  const nativeAgy = plan.protectionLevel === "provider_sandbox" && def.id === "antigravity";
+  if (nativeAgy ? !plan.bindHeadlessArgs || typeof execution?.wrapHeadlessSpec !== "function" : typeof execution?.spawn !== "function") {
+    throw new Error("This CLI has no policy-bound child process executor.");
+  }
+  return { ...plan, execution };
+}
+function dispatchCliChild(plan, command, args, options, onStop) {
+  // A remote plan is dispatched only after the SSH wrapper has resolved its host.
+  if (!plan || plan.remote) return (0, import_child_process4.spawn)(command, args, options);
+  plan.recheckScope?.();
+  if (!plan.bindHeadlessArgs) return plan.execution.spawn(command, args, options);
+  if (typeof plan.execution.stopOwned !== "function") throw new Error("Antigravity requires a process-tree watchdog.");
+  return plan.bindHeadlessArgs(args).startHeadless({
+    stdin: "pipe",
+    spawnOwned: (ownedArgs, ownedOptions) => plan.execution.spawn(command, ownedArgs, { ...options, ...ownedOptions }),
+    stopOwned: (child, reason) => { onStop(reason); plan.execution.stopOwned(child, reason); }
+  });
+}
 async function spawnClaudeAgent(cwd, prompt, agentSessionId, readOnlyMode, sshRemoteConfig, overrides = {}, tokenSource = {}) {
   const env2 = buildExpandedEnv();
   const def = getAgentDefinition("claude-code");
-  const preOverrideArgs = [...CLAUDE_ARGS];
-  if (readOnlyMode) {
-    if (def?.readOnlyArgs) preOverrideArgs.push(...def.readOnlyArgs);
-  } else {
-    preOverrideArgs.push(...CLAUDE_YOLO_ARGS);
-  }
-  if (agentSessionId) {
-    preOverrideArgs.push("--resume", agentSessionId);
-  } else {
-    preOverrideArgs.push("--session-id", generateUUID());
-  }
-  const { args: resolvedArgs, userCustomEnvVars } = resolveAgentOverrides(
-    "claude-code",
-    def,
-    preOverrideArgs,
-    overrides,
-    readOnlyMode
-  );
-  const baseArgs = overrides.appendSystemPrompt ? [
-    ...resolvedArgs,
-    ...buildAppendSystemPromptArgs(
-      overrides.appendSystemPrompt,
-      agentSessionId || "fresh",
-      !!sshRemoteConfig?.enabled
-    )
-  ] : resolvedArgs;
+  const agentConfig = readAgentConfig("claude-code");
+  const userCustomEnvVars = overrides.customEnvVars ?? agentConfig.customEnvVars;
   applyEnvLayers(
     env2,
     def?.defaultEnvVars,
@@ -75025,6 +75039,12 @@ async function spawnClaudeAgent(cwd, prompt, agentSessionId, readOnlyMode, sshRe
     },
     cliSpawnCoreDeps
   );
+  const launch = await prepareCliAgentLaunch(def, cwd, prompt, agentSessionId, sshEnabled, overrides, spawnDecision.mode);
+  cwd = launch.cwd;
+  const baseArgs = [...launch.args];
+  if (!agentSessionId) baseArgs.push("--session-id", generateUUID());
+  const systemPrompt = overrides.renderScopePrompt ? overrides.renderScopePrompt(overrides.appendSystemPrompt, launch) : overrides.appendSystemPrompt;
+  if (systemPrompt) baseArgs.push(...buildAppendSystemPromptArgs(systemPrompt, agentSessionId || "fresh", sshEnabled));
   const wakaHeartbeat = buildCliWakaTimeHeartbeat(
     `cli:${cwd}`,
     cwd,
@@ -75091,7 +75111,7 @@ async function spawnClaudeAgent(cwd, prompt, agentSessionId, readOnlyMode, sshRe
       env: spawnEnv,
       stdio: ["pipe", "pipe", "pipe"]
     };
-    const child = (0, import_child_process4.spawn)(spawnCommand, spawnArgs, options);
+    const child = dispatchCliChild(launch, spawnCommand, spawnArgs, options);
     let jsonBuffer = "";
     let result;
     let assistantText = "";
@@ -75224,35 +75244,138 @@ function mergeUsageStats(current2, next) {
   }
   return merged;
 }
+// Bundle the CLI's copy of the desktop Harness run-patch builder with its existing
+// js-yaml dependency. An ordinary Node host cannot resolve js-yaml inside app.asar.
+var cliDshPatchBuilder;
+function cliDshRunPatch(openai, home) {
+  if (!cliDshPatchBuilder) {
+    const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+    const crypto_1 = require("node:crypto"), js_yaml_1 = requireJsYaml();
+    let scratch;
+    const patchFiles = new Map();
+    const plainSchema = js_yaml_1.CORE_SCHEMA.extend([
+        new js_yaml_1.Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: () => undefined }),
+    ]);
+    function fields(value, names) {
+        return Object.fromEntries(names.filter((k) => Object.prototype.hasOwnProperty.call(value, k)).map((k) => [k, value[k]]));
+    }
+    /** Copy only official route metadata. The Harness itself resolves the credential reference. */
+    function desktopOpenAI(home) {
+        const file = path.join(home, 'profiles', 'desktop', 'cordis.patch.yml');
+        if (!fs.existsSync(file))
+            return undefined;
+        const rows = (0, js_yaml_1.load)(fs.readFileSync(file, 'utf8'), { schema: plainSchema });
+        let route;
+        if (Array.isArray(rows))
+            for (const row of rows)
+                if (row?.id === 'llm-pi-ai')
+                    route = row.config?.providers?.openai;
+        if (!route)
+            return undefined;
+        const url = route.baseUrl ?? route.baseURL;
+        if (url && new URL(String(url)).origin !== 'https://api.openai.com')
+            return undefined;
+        if (route.apiKeyEnv && !/^[A-Z_][A-Z0-9_]*$/i.test(String(route.apiKeyEnv)))
+            return undefined;
+        const profile = fields(route, [
+            'displayName',
+            'apiKeyEnv',
+            'reasoning',
+            'defaultInput',
+            'defaultContextWindow',
+            'defaultMaxTokens',
+        ]);
+        if (Array.isArray(route.models))
+            profile.models = route.models.map((m) => fields(m, ['id', 'name', 'input', 'contextWindow', 'maxTokens', 'reasoningEfforts']));
+        return profile;
+    }
+    function dshPatch(mode, openai, home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')) {
+        const route = openai ? desktopOpenAI(home) : undefined;
+        const digest = (0, crypto_1.createHash)('sha256')
+            .update(JSON.stringify(route ?? null))
+            .digest('hex')
+            .slice(0, 24);
+        const key = mode + '-' + digest;
+        const existing = patchFiles.get(key);
+        if (existing)
+            return existing;
+        if (!scratch) {
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maestro-dsh-'));
+            process.once('exit', () => {
+                try {
+                    fs.rmSync(dir, { recursive: true, force: true });
+                }
+                catch { }
+            });
+            fs.copyFileSync(cliMainPath('agents/deepseek-harness/run.mjs'), path.join(dir, 'run.mjs'));
+            scratch = dir;
+        }
+        const plugin = JSON.stringify(path.join(scratch, mode + '.mjs').replace(/\\/g, '/'));
+        let body = '- id: headless-runner\n  disabled: true\n- insert:\n    - id: maestro-dsh-' +
+            mode +
+            '\n      name: ' +
+            plugin +
+            '\n';
+        if (mode === 'run')
+            body +=
+                '      inject: [headlessStartup]\n      config:\n        task: !!js ctx.headlessStartup.task\n        sessionId: !!js ctx.headlessStartup.sessionId\n        json: !!js ctx.headlessStartup.json\n';
+        if (route)
+            body +=
+                '- id: credentials\n  disabled: false\n- id: llm-pi-ai\n  config: ' +
+                    JSON.stringify({ providers: { openai: route } }) +
+                    '\n';
+        const file = path.join(scratch, key + '.yml');
+        fs.writeFileSync(file, body, { mode: 0o600 });
+        patchFiles.set(key, file);
+        return file;
+    }
+    cliDshPatchBuilder = dshPatch;
+  }
+  return cliDshPatchBuilder("run", openai, home);
+}
 async function spawnJsonLineAgent(toolType, cwd, prompt, agentSessionId, readOnlyMode, sshRemoteConfig, overrides = {}) {
   const env2 = buildExpandedEnv();
   const def = getAgentDefinition(toolType);
-  const preOverrideArgs = [];
-  if (toolType === "codex" && def?.workingDirArgs) {
-    preOverrideArgs.push(...def.workingDirArgs(cwd));
-  }
-  if (def?.batchModePrefix) preOverrideArgs.push(...def.batchModePrefix);
-  if (def?.batchModeArgs) {
-    if (readOnlyMode && def.readOnlyCliEnforced !== false && def.yoloModeArgs?.length) {
-      const yoloSet = new Set(def.yoloModeArgs);
-      preOverrideArgs.push(...def.batchModeArgs.filter((a2) => !yoloSet.has(a2)));
-    } else {
-      preOverrideArgs.push(...def.batchModeArgs);
+  const ssh = !!sshRemoteConfig?.enabled;
+  let launch, resolvedArgs, userCustomEnvVars;
+  if (isManagedCliAgent(toolType)) {
+    launch = await prepareCliAgentLaunch(def, cwd, prompt, agentSessionId, ssh, overrides);
+    cwd = launch.cwd;
+    resolvedArgs = launch.args;
+    userCustomEnvVars = launch.effectiveCustomEnvVars;
+    if (toolType === "deepseek-harness" && !ssh && launch.protectionLevel !== "provider_sandbox" &&
+        (userCustomEnvVars?.MAESTRO_DSH_MODEL || userCustomEnvVars?.MAESTRO_DSH_EFFORT || agentSessionId)) {
+      const patch = cliDshRunPatch(userCustomEnvVars?.MAESTRO_DSH_MODEL?.startsWith("openai/") === true, userCustomEnvVars?.DSH_HOME);
+      resolvedArgs = ["--patch", patch, ...resolvedArgs];
     }
+  } else {
+    const preOverrideArgs = [];
+    if (toolType === "codex" && def?.workingDirArgs) {
+      preOverrideArgs.push(...def.workingDirArgs(cwd));
+    }
+    if (def?.batchModePrefix) preOverrideArgs.push(...def.batchModePrefix);
+    if (def?.batchModeArgs) {
+      if (readOnlyMode && def.readOnlyCliEnforced !== false && def.yoloModeArgs?.length) {
+        const yoloSet = new Set(def.yoloModeArgs);
+        preOverrideArgs.push(...def.batchModeArgs.filter((a2) => !yoloSet.has(a2)));
+      } else {
+        preOverrideArgs.push(...def.batchModeArgs);
+      }
+    }
+    if (def?.jsonOutputArgs) preOverrideArgs.push(...def.jsonOutputArgs);
+    if (readOnlyMode && def?.readOnlyArgs) preOverrideArgs.push(...def.readOnlyArgs);
+    preOverrideArgs.push(...buildAdditionalDirArgs(def, overrides.additionalDirectories));
+    if (agentSessionId && def?.resumeArgs) {
+      preOverrideArgs.push(...def.resumeArgs(agentSessionId));
+    }
+    ({ args: resolvedArgs, userCustomEnvVars } = resolveAgentOverrides(
+      toolType,
+      def,
+      preOverrideArgs,
+      overrides,
+      readOnlyMode
+    ));
   }
-  if (def?.jsonOutputArgs) preOverrideArgs.push(...def.jsonOutputArgs);
-  if (readOnlyMode && def?.readOnlyArgs) preOverrideArgs.push(...def.readOnlyArgs);
-  preOverrideArgs.push(...buildAdditionalDirArgs(def, overrides.additionalDirectories));
-  if (agentSessionId && def?.resumeArgs) {
-    preOverrideArgs.push(...def.resumeArgs(agentSessionId));
-  }
-  const { args: resolvedArgs, userCustomEnvVars } = resolveAgentOverrides(
-    toolType,
-    def,
-    preOverrideArgs,
-    overrides,
-    readOnlyMode
-  );
   applyEnvLayers(
     env2,
     def?.defaultEnvVars,
@@ -75263,17 +75386,25 @@ async function spawnJsonLineAgent(toolType, cwd, prompt, agentSessionId, readOnl
   env2[QUERY_SOURCE_ENV_VAR] = overrides.querySource ?? DEFAULT_QUERY_SOURCE;
   const supportsNativeSystemPrompt = hasCapability(toolType, "supportsAppendSystemPrompt");
   const isResume = !!agentSessionId;
-  const baseArgs = overrides.appendSystemPrompt && supportsNativeSystemPrompt ? [
+  const systemPrompt = launch && overrides.renderScopePrompt ? overrides.renderScopePrompt(overrides.appendSystemPrompt, launch) : overrides.appendSystemPrompt;
+  const baseArgs = systemPrompt && supportsNativeSystemPrompt ? [
     ...resolvedArgs,
     ...buildAppendSystemPromptArgs(
-      overrides.appendSystemPrompt,
+      systemPrompt,
       agentSessionId || "fresh",
       !!sshRemoteConfig?.enabled
     )
   ] : resolvedArgs;
-  const effectivePrompt = overrides.appendSystemPrompt && !supportsNativeSystemPrompt && !isResume ? embedSystemPromptInPrompt(overrides.appendSystemPrompt, prompt) : prompt;
+  let effectivePrompt = prompt;
+  if (!supportsNativeSystemPrompt) {
+    if (!isResume && systemPrompt) effectivePrompt = embedSystemPromptInPrompt(systemPrompt, prompt);
+    if (isResume && launch && overrides.renderScopePrompt) {
+      effectivePrompt = embedSystemPromptInPrompt(overrides.renderScopePrompt("", launch), prompt);
+    }
+  }
   const noPromptSeparator = !!def?.noPromptSeparator;
-  const localArgs = def?.promptArgs ? [...baseArgs, ...def.promptArgs(effectivePrompt)] : noPromptSeparator ? [...baseArgs, effectivePrompt] : [...baseArgs, "--", effectivePrompt];
+  const stdinPrompt = def?.stdinPromptArgs || (toolType === "codex" ? ["--", "-"] : null);
+  const localArgs = stdinPrompt ? [...baseArgs, ...stdinPrompt] : def?.promptArgs ? [...baseArgs, ...def.promptArgs(effectivePrompt)] : noPromptSeparator ? [...baseArgs, effectivePrompt] : [...baseArgs, "--", effectivePrompt];
   const agentCommand = sshRemoteConfig?.enabled ? getAgentCommand(toolType) : overrides.sessionCustomPath ?? await resolveLocalAgentCommand(toolType);
   const wakaHeartbeat = buildCliWakaTimeHeartbeat(
     `cli:${cwd}`,
@@ -75289,9 +75420,10 @@ async function spawnJsonLineAgent(toolType, cwd, prompt, agentSessionId, readOnl
     const wrapped = await maybeWrapSpawnWithSsh(
       {
         command: agentCommand,
-        args: baseArgs,
+        args: stdinPrompt ? [...baseArgs, ...stdinPrompt] : baseArgs,
         cwd,
         prompt: effectivePrompt,
+        forceStdin: !!stdinPrompt,
         customEnvVars: buildSshEnvForRemote(def, readOnlyMode, userCustomEnvVars),
         agentBinaryName: def?.binaryName,
         noPromptSeparator,
@@ -75309,16 +75441,27 @@ async function spawnJsonLineAgent(toolType, cwd, prompt, agentSessionId, readOnl
   if (!parser) {
     return { success: false, error: `No parser available for agent type: ${toolType}` };
   }
+  const nativeAgy = launch?.protectionLevel === "provider_sandbox" && def.id === "antigravity";
+  const auditedSpec = nativeAgy
+    ? await launch.execution.wrapHeadlessSpec({ command: spawnCommand, args: spawnArgs, cwd: spawnCwd })
+    : launch?.protectionLevel === "provider_sandbox" && ["codex", "deepseek-harness"].includes(def.id)
+    ? await launch.execution.wrapSpawnSpec({ command: spawnCommand, args: spawnArgs, cwd: spawnCwd }) : null;
   return new Promise((resolve23) => {
     const options = {
       cwd: spawnCwd,
       env: spawnEnv,
       stdio: ["pipe", "pipe", "pipe"]
     };
-    const child = (0, import_child_process4.spawn)(spawnCommand, spawnArgs, options);
+    let stopReason;
+    if (auditedSpec) launch.recheckScope?.();
+    const child = auditedSpec?.startOwned ? auditedSpec.startOwned(options.stdio, reason => { stopReason = reason; })
+      : auditedSpec ? (0, import_child_process4.spawn)(auditedSpec.command, auditedSpec.args,
+      { ...options, env: auditedSpec.env ?? options.env, shell: false, windowsHide: true })
+      : dispatchCliChild(launch, spawnCommand, spawnArgs, options, reason => { stopReason = reason; });
     let jsonBuffer = "";
     let result;
     let streamedText = "";
+    let completedResult = false;
     let sessionId;
     let usageStats;
     let stderr = "";
@@ -75329,6 +75472,7 @@ async function spawnJsonLineAgent(toolType, cwd, prompt, agentSessionId, readOnl
         const extracted = parser.extractSessionId(event);
         if (extracted) sessionId = extracted;
       }
+      if (event.type === "result") completedResult = true;
       if (event.type === "result" && event.text) {
         result = result ? `${result}
 ${event.text}` : event.text;
@@ -75368,7 +75512,7 @@ ${event.text}` : event.text;
     child.stderr?.on("data", (data) => {
       stderr += data.toString();
     });
-    finalizeAgentStdin(child, sshStdinScript);
+    finalizeAgentStdin(child, ssh ? sshStdinScript : stdinPrompt ? effectivePrompt : undefined);
     const agentName = def?.name || toolType;
     child.on("close", (code) => {
       if (jsonBuffer.trim()) {
@@ -75376,6 +75520,11 @@ ${event.text}` : event.text;
       }
       const responseText = result || streamedText || void 0;
       const hasAnswer = Boolean(responseText?.trim());
+      if (toolType === "deepseek-harness" && !errorText && (!completedResult || code !== 0)) {
+        errorText = stderr || "DeepSeek Harness exited without a successful completed result.";
+      }
+      if (nativeAgy && !errorText && (!completedResult || code !== 0)) errorText = "Antigravity did not finish the turn successfully.";
+      if (stopReason) errorText = `Antigravity stopped: ${stopReason}`;
       if (!errorText && (code === 0 || hasAnswer)) {
         resolve23({
           success: true,
@@ -75413,17 +75562,43 @@ ${result.response ?? ""}`);
   });
 }
 async function spawnAgentOnce(toolType, cwd, prompt, agentSessionId, options) {
-  const readOnly = options?.readOnlyMode;
+  try {
+    return await spawnCliAgentChecked(toolType, cwd, prompt, agentSessionId, options);
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+async function spawnCliAgentChecked(toolType, cwd, prompt, agentSessionId, options) {
+  const permissionMode = options?.readOnlyMode ? "readonly" : (options?.permissionMode ?? "standard");
+  const readOnly = permissionMode === "readonly";
+  if (!["full", "standard", "readonly"].includes(permissionMode)) throw new Error("Unknown agent permission mode.");
+  const security = cliMainModule("security");
+  if (security.isGuardianContext({ env: process.env, sessionCustomEnvVars: options?.customEnvVars })) {
+    throw new Error("Guardian cannot start a nested CLI agent.");
+  }
+  const boundary = security.evaluateCliSpawnBoundary({
+    agentId: toolType, cwd, permissionMode, additionalDirs: options?.additionalDirectories,
+    maestroSessionId: options?.maestroSessionId, agentSessionId, reconfirmation: options?.reconfirmation,
+    overrides: { sessionCustomModel: options?.customModel, agentConfigValues: readAgentConfig(toolType) },
+    isSshEnabled: !!options?.sshRemoteConfig?.enabled, dataDir: getConfigDir()
+  });
+  if (boundary.blocked || boundary.requiresConfirmation) throw new Error(boundary.reason);
+  cwd = boundary.resolvedCwd || cwd;
   const sshRemoteConfig = options?.sshRemoteConfig;
   const sessionAgentCommand = options?.sessionCustomPath && !sshRemoteConfig?.enabled ? await resolveSessionAgentCommand(toolType, options.sessionCustomPath) : void 0;
   const overrides = {
     sessionCustomPath: sessionAgentCommand,
+    permissionMode, boundary, maestroSessionId: options?.maestroSessionId, reconfirmation: options?.reconfirmation, fallbackCwd: options?.fallbackCwd,
     customModel: options?.customModel,
     customEffort: options?.customEffort,
     customArgs: options?.customArgs,
     customEnvVars: options?.customEnvVars,
     appendSystemPrompt: options?.appendSystemPrompt,
-    additionalDirectories: options?.additionalDirectories,
+    renderScopePrompt: !sshRemoteConfig?.enabled && isManagedCliAgent(toolType) ? (text, plan) => {
+      const { applyLaunchScopeToPrompt } = cliMainModule("../shared/additionalDirectories");
+      return applyLaunchScopeToPrompt(text || "", { ...plan, agentId: toolType, permissionMode, platform: process.platform });
+    } : undefined,
+    additionalDirectories: isManagedCliAgent(toolType) || sshRemoteConfig?.enabled ? options?.additionalDirectories : boundary.effectiveDirs.cliAddDirs,
     querySource: options?.querySource,
     maestroPMaxWaitSeconds: options?.maestroPMaxWaitSeconds,
     acceptWorkspaceTrust: options?.acceptWorkspaceTrust
@@ -75490,7 +75665,7 @@ function writeDoc(folderPath, filename, content) {
   const filePath = `${folderPath}/${filename}`;
   fs14.writeFileSync(filePath, content, "utf-8");
 }
-var import_child_process4, fs14, os12, path17, cliSpawnCoreDeps, SYSTEM_PROMPT_TMPFILE_CLEANUP_MS, CLAUDE_ARGS, CLAUDE_YOLO_ARGS, cachedPaths;
+var import_child_process4, fs14, os12, path17, cliSpawnCoreDeps, SYSTEM_PROMPT_TMPFILE_CLEANUP_MS, cachedPaths;
 var init_agent_spawner = __esm({
   "src/cli/services/agent-spawner.ts"() {
     "use strict";
@@ -75545,8 +75720,6 @@ var init_agent_spawner = __esm({
       }
     };
     SYSTEM_PROMPT_TMPFILE_CLEANUP_MS = 3e4;
-    CLAUDE_ARGS = ["--print", "--verbose", "--output-format", "stream-json"];
-    CLAUDE_YOLO_ARGS = ["--dangerously-skip-permissions"];
     cachedPaths = /* @__PURE__ */ new Map();
   }
 });
@@ -82888,6 +83061,18 @@ function getHistoryFilePath(sessionId) {
     return void 0;
   }
 }
+function checkedCliSession(session, forceReadOnly = false) {
+  const isSshEnabled = !!session.sessionSshRemoteConfig?.enabled;
+  if (isSshEnabled) return session;
+  const boundary = cliMainModule("security").evaluateCliSpawnBoundary({
+    cwd: session.cwd, permissionMode: forceReadOnly ? "readonly" : session.permissionMode ?? (session.readOnlyMode ? "readonly" : "standard"),
+    additionalDirs: session.additionalDirectories, agentId: session.toolType, dataDir: getConfigDir(),
+    maestroSessionId: session.id, modelId: session.customModel
+  });
+  if (boundary.blocked || boundary.requiresConfirmation) throw new Error(boundary.reason);
+  // Keep session grants distinct from the fresh policy projection used for each child.
+  return { ...session, cwd: boundary.resolvedCwd };
+}
 async function prepareMaestroSystemPromptCli(session3) {
   let template;
   try {
@@ -82899,9 +83084,9 @@ async function prepareMaestroSystemPromptCli(session3) {
     }
     throw err2;
   }
-  const sessionIsGitRepo = isGitRepo(session3.cwd);
-  const gitBranch = sessionIsGitRepo ? getGitBranch(session3.cwd) : void 0;
   const isSsh = !!session3.sessionSshRemoteConfig?.enabled;
+  const sessionIsGitRepo = !isSsh && isGitRepo(session3.cwd);
+  const gitBranch = sessionIsGitRepo ? getGitBranch(session3.cwd) : void 0;
   const historyFilePath = isSsh ? void 0 : getHistoryFilePath(session3.id);
   const conductorProfileSetting = readSettingValue("conductorProfile");
   const conductorProfile = typeof conductorProfileSetting === "string" ? conductorProfileSetting : void 0;
@@ -82913,7 +83098,7 @@ async function prepareMaestroSystemPromptCli(session3) {
       cwd: session3.cwd,
       projectRoot: session3.projectRoot,
       autoRunFolderPath: session3.autoRunFolderPath,
-      additionalDirectories: session3.additionalDirectories,
+      additionalDirectories: isSsh ? session3.additionalDirectories : [],
       worktreeConfig: session3.worktreeConfig,
       isGitRepo: sessionIsGitRepo
     },
@@ -119792,6 +119977,7 @@ var init_autorunStall = __esm({
 
 // src/cli/services/batch-processor.ts
 async function* runPlaybook(session3, playbook, folderPath, options = {}) {
+  session3 = checkedCliSession(session3, options.dryRun === true);
   const {
     dryRun = false,
     writeHistory = true,
@@ -119804,8 +119990,8 @@ async function* runPlaybook(session3, playbook, folderPath, options = {}) {
   } = options;
   const batchStartTime = Date.now();
   const cheapSynopsis = () => cheapTurnSettings(session3.toolType);
-  const gitBranch = getGitBranch(session3.cwd);
-  const isGit = isGitRepo(session3.cwd);
+  const isGit = !session3.sessionSshRemoteConfig?.enabled && isGitRepo(session3.cwd);
+  const gitBranch = isGit ? getGitBranch(session3.cwd) : undefined;
   const groups = readGroups();
   const sessionGroup = groups.find((g2) => g2.id === session3.groupId);
   const groupName = sessionGroup?.name;
@@ -120208,10 +120394,13 @@ ${expandedDocContent}`,
             () => spawnAgent(session3.toolType, session3.cwd, finalPrompt, void 0, {
               customModel: turnSettings.model,
               customEffort: turnSettings.effort,
+              permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
+              maestroSessionId: session3.id,
               customArgs: session3.customArgs,
               // The agent's own binary, as a desktop tab spawn uses it.
               sessionCustomPath: session3.customPath,
               additionalDirectories: session3.additionalDirectories,
+              fallbackCwd: session3.projectRoot,
               customEnvVars: session3.customEnvVars,
               sshRemoteConfig: session3.sessionSshRemoteConfig,
               appendSystemPrompt: playbookSystemPrompt,
@@ -120293,9 +120482,12 @@ ${expandedDocContent}`,
                   // ran under - the run override, not just the session's.
                   customModel: cheapSynopsis().model ?? runModel ?? session3.customModel,
                   customEffort: cheapSynopsis().effort ?? runEffort ?? session3.customEffort,
+                  permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
+                  maestroSessionId: session3.id,
                   customArgs: session3.customArgs,
                   sessionCustomPath: session3.customPath,
                   additionalDirectories: session3.additionalDirectories,
+                  fallbackCwd: session3.projectRoot,
                   customEnvVars: session3.customEnvVars,
                   sshRemoteConfig: session3.sessionSshRemoteConfig,
                   querySource: "auto",
@@ -121082,6 +121274,10 @@ async function requestHandoffBlurb(session3, agentSessionId, appendSystemPrompt,
       () => spawnAgent(session3.toolType, session3.cwd, GOAL_SYNOPSIS_REQUEST_PROMPT, agentSessionId, {
         customModel: runOverrides.model ?? session3.customModel,
         customEffort: runOverrides.effort ?? session3.customEffort,
+        permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
+        maestroSessionId: session3.id,
+        additionalDirectories: session3.additionalDirectories,
+        fallbackCwd: session3.projectRoot,
         customArgs: session3.customArgs,
         // The agent's own binary, as a desktop tab spawn uses it.
         sessionCustomPath: session3.customPath,
@@ -121100,10 +121296,11 @@ async function requestHandoffBlurb(session3, agentSessionId, appendSystemPrompt,
   return { blurb: "" };
 }
 async function* runGoal(session3, goalConfig, options = {}) {
+  session3 = checkedCliSession(session3);
   const { writeHistory = true, verbose = false, model: runModel, effort: runEffort } = options;
   const runStartTime = Date.now();
-  const gitBranch = getGitBranch(session3.cwd);
-  const isGit = isGitRepo(session3.cwd);
+  const isGit = !session3.sessionSshRemoteConfig?.enabled && isGitRepo(session3.cwd);
+  const gitBranch = isGit ? getGitBranch(session3.cwd) : undefined;
   const groups = readGroups();
   const groupName = groups.find((g2) => g2.id === session3.groupId)?.name;
   registerCliActivity({
@@ -121190,6 +121387,10 @@ async function* runGoal(session3, goalConfig, options = {}) {
         () => spawnAgent(session3.toolType, session3.cwd, prompt, void 0, {
           customModel: runModel ?? session3.customModel,
           customEffort: runEffort ?? session3.customEffort,
+          permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
+          maestroSessionId: session3.id,
+          additionalDirectories: session3.additionalDirectories,
+          fallbackCwd: session3.projectRoot,
           customArgs: session3.customArgs,
           // The agent's own binary, as a desktop tab spawn uses it.
           sessionCustomPath: session3.customPath,
@@ -122514,9 +122715,15 @@ async function send(agentIdArg, message, options) {
     emitErrorJson(msg, "AGENT_NOT_FOUND");
     process.exit(1);
   }
-  const agent2 = getSessionById(agentId);
+  let agent2 = getSessionById(agentId);
   if (!agent2) {
     emitErrorJson(`Agent not found: ${agentIdArg}`, "AGENT_NOT_FOUND");
+    process.exit(1);
+  }
+  try {
+    agent2 = checkedCliSession(agent2, options.readOnly);
+  } catch (error) {
+    emitErrorJson(error.message, "SECURITY_BOUNDARY");
     process.exit(1);
   }
   const def = getAgentDefinition(agent2.toolType);
@@ -122527,8 +122734,7 @@ async function send(agentIdArg, message, options) {
     );
     process.exit(1);
   }
-  const detection = await detectAgent(agent2.toolType);
-  if (!detection.available) {
+  if (!agent2.sessionSshRemoteConfig?.enabled && !agent2.customPath && !(await detectAgent(agent2.toolType)).available) {
     const errorCode = `${agent2.toolType.toUpperCase().replace(/-/g, "_")}_NOT_FOUND`;
     emitErrorJson(`${def.name} CLI not found. Please install ${def.name}.`, errorCode);
     process.exit(1);
@@ -122561,10 +122767,13 @@ async function send(agentIdArg, message, options) {
       readOnlyMode: options.readOnly,
       customModel: agent2.customModel,
       customEffort: agent2.customEffort,
+      permissionMode: agent2.permissionMode ?? (agent2.readOnlyMode ? "readonly" : "standard"),
+      maestroSessionId: agent2.id,
       customArgs: agent2.customArgs,
       // The agent's own binary, as a desktop tab spawn uses it.
       sessionCustomPath: agent2.customPath,
       additionalDirectories: agent2.additionalDirectories,
+      fallbackCwd: agent2.projectRoot,
       customEnvVars: agent2.customEnvVars,
       sshRemoteConfig: agent2.sessionSshRemoteConfig,
       appendSystemPrompt,

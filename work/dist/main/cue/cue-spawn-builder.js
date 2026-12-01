@@ -44,6 +44,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildSpawnSpec = buildSpawnSpec;
 const path = __importStar(require("path"));
 const agents_1 = require("../agents");
+const { unacceptedProviderDenial, requestedLaunchProtection } = require("../security/local-managed-launch");
 const agent_args_1 = require("../utils/agent-args");
 const ssh_spawn_wrapper_1 = require("../utils/ssh-spawn-wrapper");
 const ssh_remote_resolver_1 = require("../utils/ssh-remote-resolver");
@@ -160,6 +161,8 @@ function describeCmdShellArg(args, index, promptArgs) {
  */
 async function buildSpawnSpec(config, substitutedPrompt) {
     const { session, toolType, projectRoot, sshRemoteConfig, customPath, customArgs, customEnvVars, customModel, customEffort, sshStore, agentConfigValues, } = config;
+    const refusal = unacceptedProviderDenial(toolType, sshRemoteConfig?.enabled);
+    if (refusal) return { ok: false, message: refusal };
     // 1. Look up agent definition
     const agentDef = (0, agents_1.getAgentDefinition)(toolType);
     if (!agentDef) {
@@ -172,49 +175,18 @@ async function buildSpawnSpec(config, substitutedPrompt) {
         path: customPath || agentDef.command,
         capabilities: (0, agents_1.getAgentCapabilities)(toolType),
     };
-    let finalArgs = (0, agent_args_1.buildAgentArgs)(agentConfig, {
-        baseArgs: agentDef.args,
-        prompt: substitutedPrompt,
-        cwd: projectRoot,
-        // A Cue-triggered run is the same agent doing the same work unattended, so
-        // it gets the same directory grants an interactive turn would.
-        additionalDirectories: session?.additionalDirectories,
-        yoloMode: true, // Cue runs always use YOLO mode like Auto Run
-        permissionMode: 'full',
-        // Cue spawns with `stdio: ['ignore', 'pipe', 'pipe']` and no TTY, so the
-        // agent must run in batch mode every time. Without this, a prompt that
-        // substituted to `""` (e.g. `{{CUE_SOURCE_OUTPUT}}` when the upstream
-        // agent produced no parseable stdout) would silently drop the batch-mode
-        // args - e.g. Codex loses its `exec` subcommand and launches its TUI,
-        // which immediately dies with "Error: stdin is not a terminal".
-        forceBatchMode: true,
-    });
-    // 3. Apply config overrides (custom model, custom args, custom env vars)
-    const configResolution = (0, agent_args_1.applyAgentConfigOverrides)(agentConfig, finalArgs, {
-        agentConfigValues: (agentConfigValues ?? {}),
-        sessionCustomModel: customModel,
-        sessionCustomEffort: customEffort,
-        sessionCustomArgs: customArgs,
-        sessionCustomEnvVars: customEnvVars,
-    });
-    finalArgs = configResolution.args;
-    // Sanitize custom env vars BEFORE they reach the spawn environment. This
-    // drops blocklisted names (PATH, HOME, USER, SHELL, LD_PRELOAD,
-    // DYLD_INSERT_LIBRARIES, NODE_OPTIONS) and any name that does not match the
-    // POSIX identifier regex. Keeping this in the spawn-builder means SSH
-    // wrapping below inherits the sanitized map automatically via
-    // `sshWrapConfig.customEnvVars`.
-    const sanitizedResult = (0, cue_env_sanitizer_1.sanitizeCustomEnvVars)(configResolution.effectiveCustomEnvVars, config.onLog);
-    const effectiveEnvVars = sanitizedResult.sanitized;
-    // Determine command
+    const remote = sshRemoteConfig?.enabled === true;
+    if (remote && !sshStore) return { ok: false, message: 'Cue SSH remote could not be resolved.' };
+    const permissionMode = agentConfig.capabilities.supportsStandardPermissionMode ? 'standard' : 'full';
+    const overrides = {
+        agentConfigValues: agentConfigValues ?? {},
+        sessionCustomModel: customModel, sessionCustomEffort: customEffort,
+        sessionCustomArgs: customArgs, sessionCustomEnvVars: customEnvVars, permissionMode,
+    };
+    const sanitizeEnv = env => (0, cue_env_sanitizer_1.sanitizeCustomEnvVars)(env, config.onLog).sanitized;
+    // Token source resolution needs the same sanitized environment as the eventual command.
+    const effectiveEnvVars = sanitizeEnv({ ...agentDef.defaultEnvVars, ...(customEnvVars ?? agentConfigValues?.customEnvVars) });
     let command = customPath || agentDef.command;
-    let spawnArgs = finalArgs;
-    let spawnCwd = projectRoot;
-    // `sshResult.customEnvVars` (assigned below in the SSH path) is
-    // `Record<string, string> | undefined`, so the inferred type for
-    // `spawnEnvVars` needs to allow undefined. Explicitly type it; the spread
-    // at the end of the function already handles the undefined case via `|| {}`.
-    let spawnEnvVars = effectiveEnvVars;
     let sshStdinScript;
     let sshRemoteCommand;
     let stdinPrompt;
@@ -266,6 +238,27 @@ async function buildSpawnSpec(config, substitutedPrompt) {
         maestroPPath: config.maestroPPath,
         now: new Date(),
     });
+    let launch;
+    try {
+        launch = await (0, agent_args_1.prepareDelegatedLaunch)({
+            entryPoint: 'cue', maestroSessionId: session?.id, sessionId: config.runId ? `cue-${config.runId}` : undefined,
+            reconfirmation: config.reconfirmation, ...requestedLaunchProtection(config),
+            agent: agentConfig, permissionMode, cwd: projectRoot, command,
+            prompt: substitutedPrompt, additionalDirectories: session?.additionalDirectories,
+            claudeResolvedMode: claudeSpawnDecision.mode, isSshEnabled: remote, overrides,
+            headlessTimeoutMs: Math.min(config.timeoutMs ?? 1800000, 3600000),
+        }, {
+            dataDir: config.dataDir, dispatchMethod: toolType === 'antigravity' ? 'wrapHeadlessSpec' : 'wrapSpawnSpec',
+            prepareSecurityLaunch: config.prepareSecurityLaunch,
+            warn: message => config.onLog?.('warn', message),
+        });
+    } catch (error) {
+        return { ok: false, message: error.message, code: error.code };
+    }
+    const finalArgs = launch.args;
+    let spawnArgs = finalArgs;
+    let spawnCwd = launch.cwd;
+    let spawnEnvVars = sanitizeEnv(launch.effectiveCustomEnvVars);
     // A Cue run is the agent working in its own project root, so a TUI run may
     // accept claude's folder-trust prompt there (#1872).
     const acceptWorkspaceTrust = (0, resolveClaudeSpawnMode_1.isAgentOwnWorkingDirectory)(projectRoot, session);
@@ -288,8 +281,8 @@ async function buildSpawnSpec(config, substitutedPrompt) {
             cwd: projectRoot,
             prompt: substitutedPrompt,
             customEnvVars: remoteInteractive
-                ? { ...effectiveEnvVars, ...remoteInteractive.env }
-                : effectiveEnvVars,
+                ? { ...spawnEnvVars, ...remoteInteractive.env }
+                : spawnEnvVars,
             agentBinaryName: remoteInteractive ? remoteInteractive.command : agentDef.binaryName,
             promptArgs: agentDef.promptArgs,
             noPromptSeparator: agentDef.noPromptSeparator,
@@ -316,8 +309,7 @@ async function buildSpawnSpec(config, substitutedPrompt) {
         claudeSpawnDecision.mode === 'interactive' &&
         !!claudeSpawnDecision.maestroPBinPath;
     // 5. Append prompt as a positional CLI argument when the SSH wrapper
-    // was NOT actually used. If sshRemoteConfig.enabled is true but sshStore
-    // was missing, SSH wrapping was skipped so we still need to append.
+    // was not requested. An unresolved SSH target has already failed above.
     //
     // A Windows `.cmd` / `.bat` shim has to start through cmd.exe (below), and
     // cmd.exe ends the command at the first line break, so a multi-line prompt
@@ -368,6 +360,11 @@ async function buildSpawnSpec(config, substitutedPrompt) {
         spawnArgs = applied.args;
         spawnEnvVars = applied.customEnvVars;
     }
+    let headlessPlan;
+    if (launch.bindHeadlessArgs) {
+        try { headlessPlan = launch.bindHeadlessArgs(spawnArgs); }
+        catch (error) { return { ok: false, message: error.message }; }
+    }
     // 7. A local Windows `.cmd` / `.bat` shim starts through cmd.exe, with every
     // argument escaped for it and a command path containing spaces quoted
     // (cmd.exe would split "C:\Users\First Last\...\claude.cmd"), matching
@@ -379,7 +376,8 @@ async function buildSpawnSpec(config, substitutedPrompt) {
     // rather than handing the agent different instructions, as rc's
     // planSessionTurn does.
     let shell;
-    if (!sshRemoteUsed && isWindowsBatchShim(command)) {
+    const nativeDsh = launch.protectionLevel === 'provider_sandbox' && toolType === 'deepseek-harness';
+    if (!sshRemoteUsed && !nativeDsh && isWindowsBatchShim(command)) {
         const promptArgs = new Set(promptArgv);
         for (const [index, arg] of spawnArgs.entries()) {
             const problem = cmdShellArgProblem(arg);
@@ -397,32 +395,41 @@ async function buildSpawnSpec(config, substitutedPrompt) {
             command = `"${command}"`;
         }
     }
-    return {
-        ok: true,
-        spec: {
-            command,
-            args: spawnArgs,
-            cwd: spawnCwd,
-            env: {
-                ...process.env,
-                // A Dock/Finder launch hands Maestro launchd's bare PATH
-                // (/usr/bin:/bin:/usr/sbin:/sbin), so inheriting it verbatim leaves the
-                // agent and every tool it shells out to blind to Homebrew and other
-                // user installs. Same PATH the desktop agent spawn builds (#1573).
-                PATH: (0, spawnPath_1.buildSpawnPath)(),
-                ...(spawnEnvVars || {}),
-                // Stamped after the user's own vars: a Cue run is a Cue run no matter
-                // what the agent's env overrides say. Without this every downstream
-                // consumer of the spawned process (Claude Code hooks, telemetry
-                // sidecars) sees a turn indistinguishable from one the user typed,
-                // because Cue prompts ARE the user's words from cue.yaml.
-                [querySource_1.QUERY_SOURCE_ENV_VAR]: 'cue',
-            },
-            sshStdinScript,
-            sshRemoteCommand,
-            stdinPrompt,
-            shell,
-            sshRemoteUsed,
+    const spec = {
+        command,
+        args: spawnArgs,
+        cwd: spawnCwd,
+        env: {
+            ...process.env,
+            // A Dock/Finder launch hands Maestro launchd's bare PATH
+            // (/usr/bin:/bin:/usr/sbin:/sbin), so inheriting it verbatim leaves the
+            // agent and every tool it shells out to blind to Homebrew and other
+            // user installs. Same PATH the desktop agent spawn builds (#1573).
+            PATH: (0, spawnPath_1.buildSpawnPath)(),
+            ...(spawnEnvVars || {}),
+            // Stamped after the user's own vars: a Cue run is a Cue run no matter
+            // what the agent's env overrides say. Without this every downstream
+            // consumer of the spawned process (Claude Code hooks, telemetry
+            // sidecars) sees a turn indistinguishable from one the user typed,
+            // because Cue prompts ARE the user's words from cue.yaml.
+            [querySource_1.QUERY_SOURCE_ENV_VAR]: 'cue',
         },
+        sshStdinScript,
+        sshRemoteCommand,
+        stdinPrompt,
+        shell,
+        sshRemoteUsed,
     };
+    if (!launch.execution) return { ok: true, spec };
+    // Cue's lifecycle calls child_process.spawn with the returned command. Bind isolation
+    // to that executable and its final argv, including cmd.exe/maestro-p transports.
+    try {
+        const wrapped = headlessPlan
+            ? await launch.execution.wrapHeadlessSpec(spec, headlessPlan)
+            : await launch.execution.wrapSpawnSpec(spec);
+        if (!wrapped?.command || !Array.isArray(wrapped.args)) throw new Error('隔离执行器未返回有效的 Cue 启动参数。');
+        return { ok: true, spec: wrapped };
+    } catch (error) {
+        return { ok: false, message: error.message };
+    }
 }

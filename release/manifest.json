@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 1,
-  "generatedAt": "2026-11-28T05:55:40.658Z",
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-30T07:50:56.317Z",
   "maestro": {
     "version": "1.0.4",
     "commitHash": "508ef120",
@@ -8,8 +8,8 @@
   },
   "releaseAppAsar": {
     "relativePath": "app.asar",
-    "size": 518934019,
-    "sha256": "8e871dd76d019ea72396544626e2e2186655de48382b32999645f30c4009cf13"
+    "size": 519158711,
+    "sha256": "b914d228e93bbc7cb445034079fafd54ba7c0bebb636bfb847e92bab1aa0d1cd"
   },
   "resources": {
     "solidworksMcp": {
@@ -20,8 +20,8 @@
       "files": [
         {
           "path": "README-BUNDLE.md",
-          "size": 6060,
-          "sha256": "0ac05b8b0ad7fd17bb0b611970f71a28b1814a10a1158e1b731e2086cf728151"
+          "size": 6032,
+          "sha256": "f4c699e0044108e0486bd6e3a7212f86283a38cc603b1521f6df584f6c70443c"
         },
         {
           "path": "apps/desktop/__init__.py",
@@ -95,13 +95,13 @@
         },
         {
           "path": "manifest.json",
-          "size": 21282,
-          "sha256": "dce44f0a0da548283efb6bfda332942a128cb5798d3a874f33b1a05a0e055228"
+          "size": 21263,
+          "sha256": "ee0e2a43acd0d5dfcafa20a68ffc714b8c39e55b05c05dbd6da87f6b04c82686"
         },
         {
           "path": "manifest.sha256",
           "size": 80,
-          "sha256": "fff9736103b8e4aa9070abc6fd5b68b0429f509edca24bc4454c6b05f1a35877"
+          "sha256": "af82c490ba02c4a14b5a9c126de804645f8dd9cd1dfc176163698c26a3676114"
         },
         {
           "path": "mcp-server/approval.py",
@@ -637,6 +637,1569 @@
           "path": "subskills/solidworks-engineering-drawing/schemas/gdt_copy_spec.schema.json",
           "size": 13018,
           "sha256": "72a202799fb6cfcbc0194b2f9283b82da0b2eb6a4074a89e3558ca18f79e38da"
+        }
+      ]
+    },
+    "externalResources": {
+      "sourceRelativeDir": "resources",
+      "targetRelativeDir": "resources",
+      "present": true,
+      "fileCount": 311,
+      "files": [
+        {
+          "path": "app.asar.unpacked/dist/main/agents/deepseek-harness/run.mjs",
+          "size": 1761,
+          "sha256": "87bc730420b46a25f0a34f7ef1963a56b9f245f872ab35b209fbda22b4308138"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/parsers/deepseek-harness-output-parser.js",
+          "size": 6374,
+          "sha256": "7baf914682351e0d31b525a53235858d08e86de27d92b6ae5db876d642cb65d3"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/parsers/error-patterns.js",
+          "size": 3573,
+          "sha256": "081a68186f35c842c164d580a3f74ecd2f4e470100223a510723c066542dd978"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/permission-relay/registry.js",
+          "size": 3511,
+          "sha256": "12c6716c4d7eeb4d09a12a7c9cb9f2a99e3811eb0d75f0e9715c3f17d3b30c4c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/agent-custom-args.js",
+          "size": 8603,
+          "sha256": "0e3593ec10f8b14375c4d4f7c2e02dfe0179cfd2b08b76dbdc80b89609f33c34"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/agent-launch-adapter.js",
+          "size": 795,
+          "sha256": "644c48b88121049d083e5435c34f1a5c16eccb191f7e1a2f68022c5d3afa3fd1"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/codex-sandbox-probe.js",
+          "size": 19696,
+          "sha256": "2e694b3da44d4fed5d6030a49e84887ad43bb142c80f604e594800f72848c555"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/command-parser.js",
+          "size": 13199,
+          "sha256": "7468588c32f23b46a9cd7b7e208deab956a74934009e8d87a0a37491c29a0600"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/execpolicy-adapter.js",
+          "size": 20407,
+          "sha256": "1bee85aff94338aaa47915766f378a0a8231b14bc1eb8d455b4c12d03831f9a4"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/guardian-reviewer.js",
+          "size": 11609,
+          "sha256": "e27b05fb69377020b239f464b50ffc80d4490338190442e428dd1f8f294a61f0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/provider-launch-plan.js",
+          "size": 11613,
+          "sha256": "8dc72fc72a64186226ad234325bbe47e596e849a6bf091edf4033dd65a6a1968"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/review-gateway.js",
+          "size": 33848,
+          "sha256": "fe6ee681457da194aa34e41efb6a0d22a7b11428e7873e17645a047209626de7"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/user-home-readiness.js",
+          "size": 6181,
+          "sha256": "63b49f7ee8a6a79bcb6f1b5676107127147fa10a8abcb8649273af42098e985a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/vendor/smol-toml-1.9.1/LICENSE",
+          "size": 1499,
+          "sha256": "fa5659948374d4f555594f47f6da073b40dc503e921aeeece30df4362b3051a5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/guardian/vendor/smol-toml-1.9.1/index.cjs",
+          "size": 28642,
+          "sha256": "f9029370259e9a43a2f3e64fa1d39e72f3598188380ace83a0abb8261fa33555"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/index.js",
+          "size": 1906,
+          "sha256": "4e270c5aa076e3bcc5ce1bbc9524e17d67e8d204be0f6fc0795398a4ef6e92da"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/local-managed-launch.js",
+          "size": 731,
+          "sha256": "8560f23b888e8a5a0ff218b9bc4b0d55e1c0e5bf2c0c0f64625137486b9dd466"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/maestro-adapter/fs-guard-wrapper.js",
+          "size": 31775,
+          "sha256": "a8ee8bea38a5fba12df42c5bff927de5478ae39744fc65566be3b4edb0195e5b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/maestro-adapter/guardian-invoker.js",
+          "size": 21859,
+          "sha256": "7484d1ae4088177a110dcad09abac7dd3427a3ace72a3cc85043b6d2ad3bb92e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/maestro-adapter/policy-contract.js",
+          "size": 13108,
+          "sha256": "731833f2554911338be57d3a493a1b81a4c178ef1365c9fc5184a25c3c1c79fa"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/maestro-adapter/security-ipc-handlers.js",
+          "size": 11609,
+          "sha256": "c4de768899381df64e4e5dad6455db4ebc488ffca192018487975b8841b9d338"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/maestro-adapter/security-relay-bridge.js",
+          "size": 15491,
+          "sha256": "cde2b7bddae03fa0d8c30939dd4a7b38fd85d377c7c5b68e8af1ca382d801fb4"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/maestro-adapter/tree-walk-guard.js",
+          "size": 18314,
+          "sha256": "c54756e380e31340b01aacff55ab4a68a7bb834b39fda87bc5ef23d01ee1bcf8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/policy/approval-ledger.js",
+          "size": 14419,
+          "sha256": "db155dd48e8880f7d5612c516f24f370ba67a6505339903877b4f13841e1891c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/policy/atomic-write.js",
+          "size": 12536,
+          "sha256": "592f244cf8a4430b96755a3d34b158736e9e0dba93a1a3317816191be8680b06"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/policy/audit-log.js",
+          "size": 7692,
+          "sha256": "ff50533c5ce1f1f31d456a7f44755f492bc116af5a1ed85f3e7e4dc24b9ae41d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/policy/index.js",
+          "size": 616,
+          "sha256": "cf2d86be5961d6dd6dd7ede132cca6b80d583966150380f742fa318713486c99"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/policy/path-boundary.js",
+          "size": 24101,
+          "sha256": "44324f7df95ae05a665c434d7ee93e30425668965884e19d7cf5d921624f1b15"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/policy/session-boundary.js",
+          "size": 9744,
+          "sha256": "a42ea9a365cfcd8b9e219ea6d07fdf729383e537b8045a5700f087ea85fe5b2f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/policy/tool-classifier.js",
+          "size": 11277,
+          "sha256": "b483a545eac20f6bb63e532aeee58ef2d29d46a4452c7a094ed762dea9d56a40"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/security/runtime.js",
+          "size": 15508,
+          "sha256": "cc10ca181d72923a54b01590f5c4429084b51ab3045651d016f44fb935276456"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/utils/agent-args.js",
+          "size": 25853,
+          "sha256": "5df77fbb02d3f259e5f834d7883bc97b9831d86c3fe1612c7c4c257701e51464"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/utils/context-groomer.js",
+          "size": 22081,
+          "sha256": "8328d357c068b48c7d30f4fc08f9a7c02789b9be61a14ae1f86611f23fc60231"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/utils/logger.js",
+          "size": 18348,
+          "sha256": "bba0c5b0accfc72935f61ec0c2b6594e5b370a6471ce2f64cb5f9cbe088f7a6f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/main/utils/sentry.js",
+          "size": 10086,
+          "sha256": "4ef5b92b2d4f4f4b54ea68a27c7927c03b69fb5a0ec807142f858b11b38665a8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/additionalDirectories.js",
+          "size": 7298,
+          "sha256": "45a56fffecf27c3298fa72acebce5cb0f0efaeb9dac0c8f37cb792c3c001ca17"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/index.js",
+          "size": 1091,
+          "sha256": "bacb7abee6f3fab6f0eaa6bbede89511c1a204c99332e908317575d659946136"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/lifecycle.js",
+          "size": 3244,
+          "sha256": "961da598c44c28ad45716d2eabb8d1004cc82a1ab146c97fc5ef464c0cbd53b8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/pianola-adapter.js",
+          "size": 6003,
+          "sha256": "053c30f7f5e7f0e63d5d7c42b9cf8dc9ca4d03ba7fafb5b65c51bdc51d938d74"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/provider.js",
+          "size": 1344,
+          "sha256": "c27d5bc6f3cf66cb7d570074aa6dc84d5aadf5955810d4f8f03e7b4f8021f3d7"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/redact.js",
+          "size": 1741,
+          "sha256": "97074cc0f63847f2d5976c74fa2a181f087ed1a9da997ebe6de93d5dd9cfc637"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/terminal-status.js",
+          "size": 1866,
+          "sha256": "0abb8d002612d46646b88899443136c62fade4299510b4fe821f9cb80207c18a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/types.js",
+          "size": 1058,
+          "sha256": "da4c86dd115d1619b079a2ae2931ffd0c4510425ccbfc42951dd9702ec49fdcb"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agent-run/validators.js",
+          "size": 18296,
+          "sha256": "08db733ee2f7b6160c6de66ae6bbe66d3bb65df6829e9456ccfcc5c3c4803b72"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentAccountDir.js",
+          "size": 2472,
+          "sha256": "6767c5f1fdc2559e1b27edd1da90ee87d5deb67ae293e96eeed1721cd2e22aa2"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentCapabilities.js",
+          "size": 841,
+          "sha256": "04ec0829861a29d1de5756875dbb95649dec3ab508dc01c7cd5b8988162f55d4"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentConstants.js",
+          "size": 6704,
+          "sha256": "884956d13d227907979912b9beba4f27e9d832b2ef7be32595dd4fd5c4ecef51"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentCountTimeline.js",
+          "size": 5284,
+          "sha256": "fd8acf62fd2959ff717a23067f348c8663f623ea96518cbb6684c7f187646221"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentDelegation.js",
+          "size": 6194,
+          "sha256": "dd5fdc90f9ab40b8b8f7782387c0affbf7e98053cab86e59c970baac7fd22cce"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentEnvironment.js",
+          "size": 6643,
+          "sha256": "1d262be4c1c3246718a1b597f525188e47b6def7c10b666a0c54e6dcd97b3e34"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentErrorPatterns.js",
+          "size": 67528,
+          "sha256": "6f02a55631bdb54d950a1d99662f0cb59bd7e244da9dd278a401ac53f3c0b702"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentIds.js",
+          "size": 1138,
+          "sha256": "75ea1352a14ca1802f569200f9cb4d09cdd0ebd8f4aa4d2562b91f3bb64e0179"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentInitials.js",
+          "size": 6225,
+          "sha256": "cd4c2ab6bc9e6744a7a8cdb5815dd714fae5313af4c65bbc56f42d7f763f3025"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentInstall.js",
+          "size": 10548,
+          "sha256": "3c082f6b49cb6af37d679f0bc7da50f4aadf803d943aa65c7843f66374229b89"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentMemory.js",
+          "size": 2214,
+          "sha256": "1e7dffdc58a3ade6c3226bdc4c2bf98355599f1db39d1371ddcb05b1f5ec1f47"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentMetadata.js",
+          "size": 14803,
+          "sha256": "6bd9a361caf0bc5df78cbf68e5f44a67f070bcbea5533bed09c183902e415832"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/agentModelsRefresh.js",
+          "size": 1896,
+          "sha256": "7760224c831695e0d5a3b5e8c6c8f1651942cdb014fb84f14fb51e1f9535e35f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/aiCommand.js",
+          "size": 9485,
+          "sha256": "38b4dbba278f2f3d1c551ab3ed81b67f40f94fa886281e556c6198d85b32d595"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/askUserQuestion.js",
+          "size": 4116,
+          "sha256": "e9256cdbc9a8f416b7c70629905e0440cf069070b7e5ff25d0a42e03b6f1ae9a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/authPaths.js",
+          "size": 200,
+          "sha256": "b5b9e47b99402de3076f17dd5da76d8c641c2b9cb1c4df04d3c1cde15c00e79d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autoRunBroadcast.js",
+          "size": 77,
+          "sha256": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autoRunDocumentPaths.js",
+          "size": 2867,
+          "sha256": "d53db2b650715df64ed11e5146e311b6c9413f901dfdb545440f852b69273dc5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autoRunHistoryReconciliation.js",
+          "size": 5961,
+          "sha256": "b9fb35340d027bcd20958342e1031d25f42bcb77266a7c802008c9926193def9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autoRunMetrics.js",
+          "size": 3525,
+          "sha256": "9f666f27bfbee721dc99786691759f09b39396752cfac8947e743b40f91d727b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autoRunStatsMerge.js",
+          "size": 4253,
+          "sha256": "2a75f2d34032de826a283d3fd3d5f5dae48d990dd35758d03467d4ebf11df718"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autoRunSteeringCommands.js",
+          "size": 5045,
+          "sha256": "b0113d01fdbb7546b13efb7903b80c510b910a88886ff467deae4247f63f175b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autorunAutoResume.js",
+          "size": 4386,
+          "sha256": "a771ae745eff7ca5085ea8ac72439282b5e33a15c63b8c2068e062c348c9801d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autorunMarkers.js",
+          "size": 18877,
+          "sha256": "74bb1f3b41c1ae810e37cf449069450199259e03bdb7ed90b0e7e542fb90980e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autorunModelHints.js",
+          "size": 14140,
+          "sha256": "2f27b367afe0cc13ea44966807f67f6b18305a3b9e5ac400b00465a99af1fcc4"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autorunProgress.js",
+          "size": 2822,
+          "sha256": "479c8231a4deefeca54152d5e00c71dbbc5f413fa9efe438369358ac3362c59d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autorunStall.js",
+          "size": 2943,
+          "sha256": "93d1a8e13605d0adad69d84fa16ab9484fa6b98581d97206ba6cc0a2a636090d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autorunSteering.js",
+          "size": 4276,
+          "sha256": "cdd741a69580e582c97bb4b3e6d401ae6558783877dd79f517d036868ddcc2c7"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/autorunTurnSettings.js",
+          "size": 4412,
+          "sha256": "be12a801433acfdaa08866c4918fda17acb93d504e6c244ba833dc0640254bda"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/browserTabPartition.js",
+          "size": 2004,
+          "sha256": "fe91eeaade42b02bc9a261bf74331abaa1687ccc00c65cb7dae1117ff13eb1d3"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/buildProvenance.js",
+          "size": 3439,
+          "sha256": "b10582a5c20d66ff8392449a9e5641e8e5a730b3ac4c6c7ddfcfb21f9be27c0e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/bundledFonts.js",
+          "size": 3268,
+          "sha256": "ba7d63b3004f70777d50bf1a82b71440b38cb9409305fa4dd5346d93586b0343"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cadenza-types.js",
+          "size": 1118,
+          "sha256": "9a1ac10ee16306fd1ec8c66dd2d03153d2a71f7a3212dde045ac53da36b1daa7"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/campaign/index.js",
+          "size": 848,
+          "sha256": "b13f53a61e50cab592da8f062faacbd8c5d2113b9a397526fd26711ce8423099"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/campaign/types.js",
+          "size": 77,
+          "sha256": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/campaign/validators.js",
+          "size": 9756,
+          "sha256": "23ab02e6fc38e996f991f6f1d388c6692ad23379066d332ca203dd7308571dc9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/claudeAccountIdentity.js",
+          "size": 4894,
+          "sha256": "d8eb568ae32b637eb356a94778ddf9653d09d4cadabfdc7ed22d85872a2beff5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/claudeCostTracker.js",
+          "size": 16863,
+          "sha256": "68007bdd50fa0c3c47f619adfa7e457a11936646230ff11b30cbccec45f21554"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/claudeSessionUsage.js",
+          "size": 6734,
+          "sha256": "73eeecd24999a57600e637109bc7e509896a9cc15aa0a6fa68b9cda7c68a9a18"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/claudeTokenMode.js",
+          "size": 5551,
+          "sha256": "4c83398d32266ebbb8e10b9b54034b2e9a45861fa69f6244fca2f6fb27806bd3"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/claudeTokenModeLabel.js",
+          "size": 1887,
+          "sha256": "813cff2e2a124e8ebef34a7e0b626947418d510f7b16c7e8ad7b7229f7a6d108"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/claudeTranscriptMessages.js",
+          "size": 3234,
+          "sha256": "e064289a2e33b1f115411a0d7ac6775524b5869c0595d3947aa91e7312b083e0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cli-activity.js",
+          "size": 6892,
+          "sha256": "98fc13750f5b117fd54fc737f7af70ff859b6796b23ed0cf73ff4aeea306be11"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cli-server-discovery.js",
+          "size": 5782,
+          "sha256": "bc53b37861ae024918e1834077867c9122e96eca65add1521108a16de4e4eca7"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/codexDirectives.js",
+          "size": 16073,
+          "sha256": "8ec8ff12328187a7b4d3e5acb5fc3a56f2f6573390b4cdb8664f588ed66fe1d0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/codexResetCredits.js",
+          "size": 6582,
+          "sha256": "4bc37e0aea3daa6fc36ace61593443aace7dc30c307c9b73da75b7d8bc1f672b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/codexTokenUsage.js",
+          "size": 4321,
+          "sha256": "ea2c74718b3eb1c39f8a38bbe7d07eeb5061397b1bf1ed378eaea89b54c780e9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/codexVisualization.js",
+          "size": 572,
+          "sha256": "3ea20a628da1134524ce55bf00538948c15c9f9e1124ee5939cb1d72a9e210c0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/colorContrast.js",
+          "size": 6992,
+          "sha256": "edc3300dfd4532d57a611f8f283860cbabdc12b2cf323c9b1f0feab64a3d7fb3"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/concerto-html.js",
+          "size": 2430,
+          "sha256": "7e96dd734e451be2eaacaabd0e2390861b16e8264e3a1e4e016f81069b906c45"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/convertBracketMath.js",
+          "size": 6965,
+          "sha256": "9d57c953627793101789ae0fa2d9c8205dd06b4044b4cad7f52a97fab42fc881"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/coworkingBrowser.js",
+          "size": 3254,
+          "sha256": "4ed54569dcdce3a39806b99414cb92e213ce8eb18f74bad2cc348be1ff7f6d36"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/crossAgentContext.js",
+          "size": 16500,
+          "sha256": "2b52cac7f831644f15e2d6ced5960af67e000f05bdbcd4d667005a6852714455"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/crossAgentTypes.js",
+          "size": 2858,
+          "sha256": "1a4f28e4735b362922204428e3aec68fc45813f0f193865e798e357a5f310c00"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cssColor.js",
+          "size": 4440,
+          "sha256": "fa3e5d3563e04d4a7f186914a6608556a5d0a2448952ff336157d29c4eebb64f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/contracts.js",
+          "size": 1944,
+          "sha256": "cc09b32f92ee4272a53bfc41170ca9e59a91781b28ca6cab9086ca2c2f1d2426"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/cue-summary.js",
+          "size": 9540,
+          "sha256": "5d41d39653a9cb700624833bfc18c70bc2d65c6b1278647c3c9ede7906552f86"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/index.js",
+          "size": 1059,
+          "sha256": "b4a3f092127aa8c8a09ae4418a3a4433904f41c16b954466be1cb0ed7da52227"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/retention.js",
+          "size": 5201,
+          "sha256": "50f96c29e8c9e68f019758f9b1efc8f5c262c1db4b6bf755da213f55e7164602"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/scheduled-tasks.js",
+          "size": 9634,
+          "sha256": "5043bffb3b8b0fd828cc5e6bf4698f24f8cfbfe1460c1b41d85fdce11d704f6b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/subscription-id.js",
+          "size": 3757,
+          "sha256": "1c371dce4f21c476edaf828f70b6f783375057823ff405b75d3e61a63449d7cb"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/trigger-group-key.js",
+          "size": 3127,
+          "sha256": "a2eeeeec9316f322a81a2b6be6f4eaa6ca3005ac045d34a9274ccba4db2164da"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue/turn-settings.js",
+          "size": 7134,
+          "sha256": "688a82469a98537bc1bf12dc34b5b8563f78be200413985fddb398e3103d5c7d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue-backup-types.js",
+          "size": 601,
+          "sha256": "9adc0915f2a0809b07a48484329baa246c70b281b0091fab369559d506c90151"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue-log-types.js",
+          "size": 620,
+          "sha256": "051d34ef7418e40f40b959376c4e7f64b8af151bfcf3ddf669415309874a24d6"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue-path-utils.js",
+          "size": 4855,
+          "sha256": "18566659a65cef7fd614d767ead03c98c8283ac35796a216bbbbd839d9bbae32"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue-pipeline-summary.js",
+          "size": 14569,
+          "sha256": "a3c40db0e36c8e559baf5e7efe77f83c0034acb5289eaedb3e00c6b8985a9bfd"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue-pipeline-types.js",
+          "size": 3477,
+          "sha256": "4565789e3df556b45c08b452862323e9b1ee11ac064975dd178a1a0d698dc0b5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cue-stats-types.js",
+          "size": 442,
+          "sha256": "11e93fea3957677ae25f1afa72d6a8e7d5d3006251539c112564c6c07c720b90"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/cueDebug.js",
+          "size": 888,
+          "sha256": "f7c9747cfbee10aaa7fc2c7189b96e3b94aeaf2e244c48db7093a94b221b0a74"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/dataUrl.js",
+          "size": 1979,
+          "sha256": "6aafa269fed11de0fb44b699ffd56b44e2b431e62586a624ee8149f63060bec0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/daySeries.js",
+          "size": 1475,
+          "sha256": "1716d150168da3b995c0f0943f297f56cc7e94515a7d122240eaf7b39efcf22b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/debugPackage.js",
+          "size": 519,
+          "sha256": "453e3a90ceb15e84e7d848a09b1b685e6a1b65b3d9dd891c2a6e1e7a92a4fcb4"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/deep-link-urls.js",
+          "size": 5145,
+          "sha256": "6caaafdfbb943889ec87589212ae85efbd7d0824282a3dd1892eefb0d189ee1f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/deferredSessionContent.js",
+          "size": 1167,
+          "sha256": "4edd908f7c55e3dece1742d49c28ee126d3113453f142ccd1061c48a4f980d44"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/delegation.js",
+          "size": 9342,
+          "sha256": "377f5fd8f0a27216e2482df02021c1d11fb6eee17571f25f977f32087a3b7c1e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/desktopTabs.js",
+          "size": 77,
+          "sha256": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/diffReviewCommands.js",
+          "size": 6307,
+          "sha256": "a0c107c49736b102c962f10be5ed67fd697d36785ea7d08fb2a4578f46148961"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/directorNotesEndState.js",
+          "size": 5789,
+          "sha256": "37f80391b6044e7dc2ccdeceea97e4dcf2b920170e1b0d223b5d388061a8b0db"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/directorNotesGrouping.js",
+          "size": 4362,
+          "sha256": "e3dc7fc5fe1a1fca1e8abba0e5e55d7a9eb611085e070e66ade7bd624065b139"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/directorNotesNarrative.js",
+          "size": 24767,
+          "sha256": "b8a6026b1a299c5708d4d5f8881648c56fd8f9f1fce22e0446530fd82d6805f5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/directorNotesProvider.js",
+          "size": 2710,
+          "sha256": "a418c5ff1eabf4d237b3576bdc71af43637d572bc25868eb88ec229189ad331c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/dotEnv.js",
+          "size": 10313,
+          "sha256": "a22fd818997c5366d4739c258b714bbfbddcb27eccce142964632f794880e052"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/duration.js",
+          "size": 13320,
+          "sha256": "1020454b317468492469879c8a6bda1802f884cbf4a698dd4be87c65897cc923"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/effortRejection.js",
+          "size": 6766,
+          "sha256": "4efe68412feed19138198d7fbf66f74d172cd0e880881a4a9b57e5b199408048"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/embeddedSystemPrompt.js",
+          "size": 3428,
+          "sha256": "05c4a2e62f5e35b1047f7040c12ac3381c62fbc3caa48d8bf1e04c3d9947b247"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/emojiUtils.js",
+          "size": 3473,
+          "sha256": "92ca1f55af906aac644ac53594edf50f1f7f1199a77b21cd4c0e4e99ee8e7a9e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/encoreFeatureDefaults.js",
+          "size": 2335,
+          "sha256": "1ba43fa900561cd97fe5d6e043a2fe6340f61cfab1d96ee2d85ec9e3378c267e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/envVarCatalog.js",
+          "size": 10034,
+          "sha256": "af0957d9f1a5b25efc8a612db4b41ac9615c708cb81368e4c468b82a42c85c47"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/feedback.js",
+          "size": 3472,
+          "sha256": "ad276037727bc4c7ae7b6915f35092fb0e198b975f4063dbc443851505832a0b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/feedbackAccounts.js",
+          "size": 5927,
+          "sha256": "4815df603eb1def5bfad43ae984f236bf72f9a1139fc9c9f375c248f7049d104"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/feedbackLiveState.js",
+          "size": 6493,
+          "sha256": "d03b8fd3bc99b633be4422c5728a655543ce0f795ffaffba3898699c951d6584"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/fileCategories.js",
+          "size": 6524,
+          "sha256": "e364e5d09fccbc4adcbb7a1be588fc5fad8cb4bd4ad434ad06c43d29bdb42b74"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/focusPlacement.js",
+          "size": 11771,
+          "sha256": "43ceb1c9ddc4886f79a862656aa15b41a28e0db161af5c9cc6ccd02ab9df44c8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/fontDetection.js",
+          "size": 2045,
+          "sha256": "8cd8783959bda1adf7be4ba2e5dd3046ae8431c4d570dae4ff6fb31a5aa2edea"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/fontStack.js",
+          "size": 8366,
+          "sha256": "63b6680cfed043a404ea3c13654cfa9eaa44ab9d78b3a0a562566a4ad61d0776"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/formatters.js",
+          "size": 33251,
+          "sha256": "68c4eb9f34497ffdea4ace39cc3346b6aad64c0d47e6265551740a87e11316c9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/gitUtils.js",
+          "size": 15163,
+          "sha256": "afd369045323d3a256c79352b7205ad3a6b5288721a4690a9b3976b44e53b2b0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/globUtils.js",
+          "size": 4669,
+          "sha256": "239bd99763b23701d9b37775385ba5efbf64b17c058f45d9a2163c7d869964e2"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/goalDriven/goalExitEvaluator.js",
+          "size": 6006,
+          "sha256": "e8723fc24e787dde5e59a5879734f05e24ffcea95cab2826c8b27774caa24ae0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/goalDriven/goalHandoff.js",
+          "size": 3418,
+          "sha256": "94ae79065fd65d72d5add3086d2a8b4c0c13c086a02a32c83c3828f511d29315"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/goalDriven/goalMarkers.js",
+          "size": 5266,
+          "sha256": "16faf9fbec789d27114c353ef815c663aa06ddcc07884162b5b87fead5b621d2"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/goalDriven/goalRunLabel.js",
+          "size": 2307,
+          "sha256": "26ee1ee8a8d148bec98cec23083a2bdbb8b80319dce6d54eeb6e733ce8d4bbd6"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/goalDriven/types.js",
+          "size": 2064,
+          "sha256": "695c39a983eb03f9881f9499481a8402da7f2a809722e12b16a61bef7014f494"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/group-chat-types.js",
+          "size": 16047,
+          "sha256": "71c480d867f507b56488983debe3e54f1ac95ed799af98fe796b88a14cc4f0bd"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/groupAppearance.js",
+          "size": 8245,
+          "sha256": "cfd7f60f8eb2d7c9af9519568e0d9c72f02d4e012e06220f2ae8bf8982551a8c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/groupChatActivity.js",
+          "size": 3944,
+          "sha256": "b5ecb4c180fc16de1d12d0417ba99d3fbfa6c0c84bc9d243d61731e91b89af75"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/groupChatModeratorView.js",
+          "size": 2284,
+          "sha256": "498d45ff550b59059e141418aaff1311bbf5bd5ac6f389d841e0c474e6b14c96"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/groupChatQueueModel.js",
+          "size": 9146,
+          "sha256": "80123c3f5f7829d69d7b98d9f5ee1f5f031a85822b0c060c0f3b56f20e11486c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/groupChatRemote.js",
+          "size": 2001,
+          "sha256": "cd7cbe3374a6de39ddabddbf243f0aca3a52a7454225a314e9ab5b58ee00a1c2"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/groupHierarchy.js",
+          "size": 3622,
+          "sha256": "9f26d65a36f75d83c0dea6b24f7757bbece113a0df837c40097c17e8e7055a0f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/hexColor.js",
+          "size": 817,
+          "sha256": "f881477ae0a40d05bdef39283ec3dacd02d127c492a39654d36d08cf250930e1"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/history.js",
+          "size": 9763,
+          "sha256": "4c9a581d02eb3355f12832b7bdd64492aa74a41252bb91cf3de64b9c5f9f9394"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/index.js",
+          "size": 1358,
+          "sha256": "0aab92a97c4f874db97692c40e58804663fc810d807b4ad7be4088c3af0c3709"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/jsonUtils.js",
+          "size": 3297,
+          "sha256": "2c8ae6a9bd7ed303aba6979077bd1b53c7d50ba7e8f8c5d6e4baa373d66e5c51"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/keyedWriteQueue.js",
+          "size": 1608,
+          "sha256": "cfd1bed75163fdd95fb7047d828f1447ff20099657e2a5f2469a4dca8c2ad911"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/liveMode.js",
+          "size": 77,
+          "sha256": "d43aa81f5bc89faa359e0f97c814ba25155591ff078fbb9bfd40f8c7c9683230"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/localDay.js",
+          "size": 1871,
+          "sha256": "8a7ef454f3aca486d2304ff0e1589a2aede91377e1b191c3c1412df9c15e8ca9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/logger-types.js",
+          "size": 766,
+          "sha256": "b90aff380dbed2c275f96a081474d0ac8b302ef4369f1bc0a893d2159a1e3587"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/maestro-cli.js",
+          "size": 452,
+          "sha256": "c101e025eb1c03a9238a1787ddd975fca58e3b5eb49b4195829b932e6cc9c339"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/maestro-paths.js",
+          "size": 2787,
+          "sha256": "b05516075fcae7f73db89ac33c488c161ed2d2ef80b5b89b5960fd1a27ec3fc4"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/markdown.js",
+          "size": 2865,
+          "sha256": "79d8faedb9775558456ca410e3ce804faa8e45d4cd79342e2574b27af7e731a5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/markdownPlugins.js",
+          "size": 504,
+          "sha256": "073a6e8736f200dab28188517e35e4579a791cb0d0adce83bce88e2efd00640b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/markdownTaskScan.js",
+          "size": 3530,
+          "sha256": "21cbc3e73ad8cff96831a8d6ba8d1abf0a60a4a85a726d5e10b79d7c61b5db4a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/marketplace-compatibility.js",
+          "size": 2256,
+          "sha256": "e332d157027d79294b04266bdc93945016afc8b9964fe97ca749c7cb36031b89"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/marketplace-types.js",
+          "size": 1289,
+          "sha256": "78af8ae619f0e6bc08cfa56535fcfb2ec2d2c64d969fc8e8e959e32f0043ee2d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/marketplaceFolderName.js",
+          "size": 559,
+          "sha256": "28838c8357202deaf8ee9034dd7d6e35de8be50c55a2e9949d3aa5f0a494c867"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/mediaTypes.js",
+          "size": 9072,
+          "sha256": "88b043da9101095e9da3a70da54ca0b2a5ea3894b424b804ac7813558d205fa8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/mentionPatterns.js",
+          "size": 13188,
+          "sha256": "660152ac1c6a79e4fe25ae3e72e37d9711d3129a3e2b6fb5b349855a119f39f5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/mermaidSource.js",
+          "size": 31092,
+          "sha256": "347d283f32b934228b719ea25b63ab5d20533efa687b93b9150847de183b1fe2"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/modelPricing.js",
+          "size": 12522,
+          "sha256": "3af2bb5976d9d632b3c4c8b2a211be3bbd335c02beda86f30ace21292ff5cba1"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/modelTiers.js",
+          "size": 9441,
+          "sha256": "05b4ca750003b2283e27bf6ba560f447df496ebe7e29a9e067c2a508d98e2802"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/modelUsage.js",
+          "size": 4549,
+          "sha256": "fbc040f14b1e2c121c5c8af6a8cedc266eb7249823865c0e91a085496599ec95"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/movement-types.js",
+          "size": 1345,
+          "sha256": "30f101067a3c1941835a6ccf0fe0dad7a38f2c0b09f01c657336802551a9f2e3"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/newSessionMessage.js",
+          "size": 1839,
+          "sha256": "5e501a09e5376e43ebc2f7c822f8e641ac4b18d00620f3ac82b78ac60de910b5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/normalizeChatDisplayMath.js",
+          "size": 6069,
+          "sha256": "8359d801cf7765b4fd1c8ef7da8b0d406af974e9d4116b92c0d3788b56639b93"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/notificationHistory.js",
+          "size": 3656,
+          "sha256": "d56070a139d4963a5d1640484bf23949b2180fbfa0b6bfa99550306b14d2c5f7"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/notificationInbox.js",
+          "size": 678,
+          "sha256": "655d916f76b829a425979a0b8838bcdf0f03793ac8c98c76bf44f27c5c03c879"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/onboardingSeries.js",
+          "size": 2848,
+          "sha256": "5e3b9c62519bb63b1019d090b5f5b0f500ddd2a0c5a25782172fdd1444c93d36"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/opencodeAgentArg.js",
+          "size": 4302,
+          "sha256": "3fe6466137af3019b571463111afea6eef9b6e6a367777d150b29ba1746a7c52"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/parkedRecords.js",
+          "size": 3375,
+          "sha256": "c5af45dcaf8dd48b807213e180ce2d6560310cb891434d33ba85e6bab24de9f6"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/parquet/filterExpression.js",
+          "size": 36271,
+          "sha256": "110debc1a0255cadd128da29f1cf1972952730bb6913f802a3c418870f23dd54"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/parquet/preview.js",
+          "size": 3663,
+          "sha256": "7f26c98c74e15bfa2058127b0303bf1438282e6a9012e2abb1a21ffde4620e47"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/parquet/pushdown.js",
+          "size": 8225,
+          "sha256": "8e6d9889b42184342b1eef4ad4e9aa2b265b1914cda1ba1a71355404aa4fee33"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/parquet/types.js",
+          "size": 1126,
+          "sha256": "a3f7992498de06fc4993c2a9065b1c9ace4a76aafcc6ea539737cc548fb922dc"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pathUtils.js",
+          "size": 18950,
+          "sha256": "76f0a051870d323830e5fc2a391e74e2cba735f9a5c135759b622e91e2842c21"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/percentiles.js",
+          "size": 2212,
+          "sha256": "05ce181ed3dd305d64eed7e34a8fbe754d0664ba92a9e3b12e2fff5901c50976"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/performance-metrics.js",
+          "size": 9544,
+          "sha256": "38cb2e3b7f73f57d29b98afecf3439f1a30652c4a01c1aca1cc45b0dd931aa5a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/decision-log.js",
+          "size": 10209,
+          "sha256": "4c0cffb7a1b1de26488312696ac25de2975c9795fcd332f6400d8e28d059bb01"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/fs-store.js",
+          "size": 9679,
+          "sha256": "61fdb63564efa64c353bf5a4a555c1cdbe913ed3826646c2af1130cf0c18daa5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-agent-select.js",
+          "size": 2507,
+          "sha256": "f9e698b7f22a19cacdc73fefb1d42a34df02da875b7e9bf8dac6f22510de75e6"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-awaiting-detector.js",
+          "size": 6759,
+          "sha256": "4761adcde79fbe11627ddc3b5c77ce970b380110b24e119ef78e65fd73044510"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-classifier.js",
+          "size": 9272,
+          "sha256": "ea887fc84c23a7333282c564399625eca23b08de159c80f29ba5a0e2b166952f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-completion-detector.js",
+          "size": 6963,
+          "sha256": "f348c712a2ea7e46c2d684841c5e1808205b4aac389e71a761483486527db59b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-orchestrator.js",
+          "size": 11767,
+          "sha256": "6762a51e0166f8636f3d6fb33c26f96c31c31c6bfd8bf90082f922b90d7b6d2e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-policy.js",
+          "size": 6855,
+          "sha256": "629882ad8120217d73ef019206cb71fedb7395e49610cd02237702d9731261e9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-risk.js",
+          "size": 5684,
+          "sha256": "7eee24f6199d76d9bef11f65bf9180451191f428399d651c4572459998c280f1"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-synthesis.js",
+          "size": 5388,
+          "sha256": "c6b957317d5cae2716fa2ea954bb8ea55f2d26d6088a539f5b8b37a2ce06c58c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-tasks.js",
+          "size": 10972,
+          "sha256": "2f3f1efcaac5b4bf0fc6b4be2faf6a4e1f14c91b851e7ef9611faf8734912051"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/pianola-watcher.js",
+          "size": 23443,
+          "sha256": "d9867d9c37c0d792cd8b95c6c8df189e3fccc9f21b7fc6c11ced28e0e62d199d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/storage.js",
+          "size": 17781,
+          "sha256": "96b000c7d00869ce789258ce1c7c0d02b0707834365238b58d15ff79b0615ffb"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/transcript-mining.js",
+          "size": 10000,
+          "sha256": "76c4c711880d5decb1afb70321e82a5ab7e1ec9aaa4634177311df21b90b45b8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/pianola/types.js",
+          "size": 1131,
+          "sha256": "d09e659dfa502169428f57c3c80594f007475992c07bb5b419e8f5dea30b18be"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/platformDetection.js",
+          "size": 2113,
+          "sha256": "5124bb81021cca9ca9e90b0b5d4b86c1d8c360fdafc6d39eacece2b478deadf5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/agent-registry.js",
+          "size": 2734,
+          "sha256": "0088c2214a2242d5346688c780344dd8f70124cd72076990dae09a93b97ef5aa"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/capability-policy.js",
+          "size": 1197,
+          "sha256": "03f6248aeed610e61a1d6a55e06e07f4c37b42701a4874c9ad1c3f173e6070fe"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/contribution-registry.js",
+          "size": 2204,
+          "sha256": "259fff6b11b68ce475ef9d75a10d865435f00c72e184c932e9bfe44b7158ad84"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/contributions.js",
+          "size": 42450,
+          "sha256": "535582787e01efb651be9211293be62be9f84c1540cca3b05a875fba8f44dd10"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/events.js",
+          "size": 1930,
+          "sha256": "4764e288c4fcfa6f6222241f98994c397ff367025334cba82c64d929591942d8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/first-party.js",
+          "size": 42197,
+          "sha256": "72f629694cfbf9134aefbdc2f4c29cd2b0ce59ad84258239c128a8555263fafd"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/host-api.js",
+          "size": 5488,
+          "sha256": "19d665e7360639e354120e91740589f87b0ea4a847886efabf99f0edd8a3ade2"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/mcp-agent-config.js",
+          "size": 6903,
+          "sha256": "852c0a4a21815dc64577eb14354fa094648f138e0b8f63f6d3733a139a2f0060"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/mcp-protocol.js",
+          "size": 5425,
+          "sha256": "eaf16776829c530215d005937c1c647c3218a0b2b0548c5fa254bd3f728c94ab"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/panel-host.js",
+          "size": 7986,
+          "sha256": "7e448c7c8aa6fda67aa80eff3510cb5ebc2348c18fac13237f7e6854ada93d21"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/panel-navigation.js",
+          "size": 2238,
+          "sha256": "2acea1f7ca8816a37a9f1e3743582d6e61056609cb215cc8f64c0b92ce71a685"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/permissions.js",
+          "size": 20889,
+          "sha256": "abd15f9ecb7ed6e47538d25f9a439c7664ef8bcb67ca746d05d7e15361a302d0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/plugin-archive.js",
+          "size": 9482,
+          "sha256": "3b84049ddad0a6d7113ac2e36cae4a8a1a6fc1fbbc26a08e9580be5dfb35a156"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/plugin-dispatch-gate.js",
+          "size": 3398,
+          "sha256": "3f312dda48043347840eb93fcf9b339e99b5d874690534dc2b7c3f065c7b030a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/plugin-manifest.js",
+          "size": 9668,
+          "sha256": "008115ba529f1a184c26a74482889954b0dc5f82c2d0c3c10401c1999f5c8264"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/plugin-registry.js",
+          "size": 3928,
+          "sha256": "8bf7a8942fbcbf6a4a0dbf8316bd1306b98cf7bba05d84af7440b49a413d0d22"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/plugin-scheduler.js",
+          "size": 2792,
+          "sha256": "117df9548d5fbd344695be9ff48e259280063391dd538845000d8558cb58f903"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/publisher-keys.js",
+          "size": 2001,
+          "sha256": "dbbc5082a4379b652a7cb4c86f18fca6531d09422ad71f3a5e222920113c10a1"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/rpc-protocol.js",
+          "size": 8296,
+          "sha256": "b8a11fc6a1929b625ea910a3071c8e0e18a2b1c2bb78c513e086640a60e39450"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/signing.js",
+          "size": 5855,
+          "sha256": "e782ee905fcb97cf415a66ff4b99b922a4b112bace10385ceec65d41b67323eb"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/storage.js",
+          "size": 6617,
+          "sha256": "da2143fe55d62f6153549e7b4d16f8d2944df7c6dd6840a04cf23151e5309259"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/plugins/theme-bridge.js",
+          "size": 3061,
+          "sha256": "768063dd9d917e3f2375e6123e7d199f4beedc1b8a0ef05c6c533544e24085ac"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/processErrors.js",
+          "size": 1525,
+          "sha256": "7a559ca345c4d9590a29b8994775d616e11469ab97c03b5a20f91b69f5b5b417"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/promptCadence.js",
+          "size": 7599,
+          "sha256": "b3f4f5d9cce12a10176fb42c11754f72671db5e3f085a238b921b071c7ef823a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/promptDefinitions.js",
+          "size": 13904,
+          "sha256": "417cbda7a0081cc0e6c1286b232e0ec67e6d4214c01499b9e72cbc619ae0cff9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/promptIncludes.js",
+          "size": 2403,
+          "sha256": "d3a6ea72ff869d15010fa9dc9510f72efcbb522d5bba878ae2e0a03a0edf8c08"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/promptLinks.js",
+          "size": 10440,
+          "sha256": "217c5ce5649c31e828f410dc2865c8649804af704b1acdfea7489c13a3a42767"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/providerAuthIdentity.js",
+          "size": 7675,
+          "sha256": "93b9d082f3ed369e32696737b7257b967c88c2ec43f18bd20b53d030d6265ffd"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/providerProfiles.js",
+          "size": 12997,
+          "sha256": "07fe3d6af937115375dd87e096419a5f5c3e2d9015aa7efff02c1ff3f4ad4574"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/ptyKill.js",
+          "size": 1947,
+          "sha256": "aefe072a3546062e0a878ddb6f047c47b1f242524fdd2c4ebad133b5a87442a6"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/querySource.js",
+          "size": 2080,
+          "sha256": "165f13567c45b3c2b5f8bd1bb864e3b6c2f07cd03b8077ce16de5241adf2d707"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/quotaLimitDetail.js",
+          "size": 7493,
+          "sha256": "d7531a3cae6b4118c54988a54beb39ed8115160a312639cc79260dffc29fb6b9"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/remarkPromoteDisplayMath.js",
+          "size": 2508,
+          "sha256": "5ede1f418f23bf7e3753b4d9272a9655a55cf8f3f7c43c53dafd1588623a9d4b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/remarkStripHtmlComments.js",
+          "size": 2618,
+          "sha256": "52dbb959f1a1c07ca38667eb6a3ac96303d51f997d117902033c62a22bf31d85"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/reopenClosedTab.js",
+          "size": 1702,
+          "sha256": "02b653b487398e21fe0281653a9a9ae728dd4759d403154ec20486fd03795ccf"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/retryClassification.js",
+          "size": 22956,
+          "sha256": "6708aa9b24eb08ff8542511d772466ca4f9e8f84795827895261a251ea30e26b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sentryContext.js",
+          "size": 3857,
+          "sha256": "aa8f1a1f73f1fb64f992fa95ad4a19bd151dc2c5e64c804122efdd561f35b30c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sentryFilters.js",
+          "size": 10240,
+          "sha256": "25b9270b7604e8d806977041a083e4e5956cdc740202d9300bd3c2e4af4739a1"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sentryGrouping.js",
+          "size": 2349,
+          "sha256": "44f397939579864550eebc3a99e320d660aeaa19bdf69513c8f9142b9b0ca9b6"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/serializeError.js",
+          "size": 3120,
+          "sha256": "585ff94bbb35c4f5309680675995f43c70ffb8fead5b75b3917b7ebf4355722e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sessionImageRefs.js",
+          "size": 5265,
+          "sha256": "a10e0929883ab0086f66b35a2c99f4d2e21677ff5e5faf84f86ccae70f02676b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadata.js",
+          "size": 4005,
+          "sha256": "b1107e2dd67c21207eb9d56bd6acfc18c7d70d09bba391ad5befb5c11bd6456e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadataAppearance.js",
+          "size": 18876,
+          "sha256": "70c62f46c817f4f41fb3a90d1e6e946dcf8cbf246aaa216706f7e0583b36c65e"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadataAutomation.js",
+          "size": 4948,
+          "sha256": "6d2e1b64a711ebbd7fb718271bf9427b48efc2b419abe3cc035bb7d2294c1c21"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadataConnectivity.js",
+          "size": 7481,
+          "sha256": "3384e2cca10ea93aa59038b3f17f3e2a470d22b32946a31944e1c3b9ac736469"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadataCore.js",
+          "size": 4298,
+          "sha256": "9d359f03619f7fb1b7bcaff6882319bfbf56df391772f1c53f02670993dbef06"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadataEditor.js",
+          "size": 8465,
+          "sha256": "d2e57aa4a62097432a30901f214f2885260fd5a48b61f1799a802ab84c295c8b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadataExperience.js",
+          "size": 4238,
+          "sha256": "eec9334ff0d794f31b4e42b63a27bc6a24634c65644b5d67e475e1d6ef024d67"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/settingsMetadataFeatures.js",
+          "size": 5845,
+          "sha256": "de8aef7f0766ec4836d282b6a3d49674a8fdc76936a6716643fd3cdf4a196e5b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/shortcut-types.js",
+          "size": 171,
+          "sha256": "2b0cd8bda2d280fe877819f446e54a01e74763d80c450b021073cc63abef8ce0"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/shortcutKeys.js",
+          "size": 6076,
+          "sha256": "fd3fc2aa87edf196577f5cfba8128af717dcc6f5c747a541cb6850bc8004955d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sleepTracking.js",
+          "size": 2811,
+          "sha256": "1911e19f59789323a387035709caf2e62ded4f6c71d00c82ef2c6e8ba5525fec"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/snooze.js",
+          "size": 17131,
+          "sha256": "7429ba31c37fcf6aedf5d0281385253be70adc69934c3a06bc2eae89a0daa6b4"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/snoozeCommands.js",
+          "size": 5548,
+          "sha256": "80eeb789d78320e601f5efc942dced1d7b8d533cfe828ce1ee2848c9a4d83ece"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sshConnection.js",
+          "size": 7784,
+          "sha256": "68642497522487d08c89e2a178d1a716d1e837f4474211ae381c6d1bcc972168"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sshOptions.js",
+          "size": 8242,
+          "sha256": "075ef28e9c6240de5307e64b2f1477539d2f0653dc853110b08e01b02e4aa69a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/sshRemoteShell.js",
+          "size": 5305,
+          "sha256": "789e8ee35fcd794f15d9033355dea4abf6a31e62a715d9932992c3eddf128412"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/stats-types.js",
+          "size": 336,
+          "sha256": "c397f95d62a9eaa768bba317adfab7cc2f526add0a5e4bdbc69c5961fa5efa31"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/statsActiveAgents.js",
+          "size": 1628,
+          "sha256": "fbe03e1b53150e17b1cff1aabfa8fd0f993d857d5bff62a0fc7396a4fcbef8cc"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/statsGroupRollup.js",
+          "size": 8141,
+          "sha256": "fbead5fad1d9daf7e0450b56a7702ea995dc8feef72cf3535df1ffa75c8d6959"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/statsIndexing.js",
+          "size": 6410,
+          "sha256": "80e12a7ff73434e5fd4f44f4629570d531815b88accdf308b8a95a6950432d8a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/statsTimeRange.js",
+          "size": 2178,
+          "sha256": "6f7c4a99b7cda1303cef180038f21f255b24429de9c49c640b1c673aa09df0ed"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/stringUtils.js",
+          "size": 7527,
+          "sha256": "20b24c0d7e3eee0a146b4c10045938f8dc8dfc97c397e2171be4cac87067eebe"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/symphony-constants.js",
+          "size": 4119,
+          "sha256": "2c8e38440d74852acfce2097afd0fe85f36108f1484529005b47217bb67afaa8"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/symphony-types.js",
+          "size": 509,
+          "sha256": "ad1dac40fcbb262ca0ef702f40b86995fd25b365d0623abd23f914e7d8369453"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/syncPath.js",
+          "size": 11042,
+          "sha256": "b6a95762afb3fc5997776fa1a5eea4c01dc67887d3388341e5dadc5dcf32ca1c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/synopsis.js",
+          "size": 10810,
+          "sha256": "ccff76fc968528e6d39b09cc6f7a34f8313b6488921fc0d4d5a13ccc78cb973d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/tabConversationStats.js",
+          "size": 2659,
+          "sha256": "0a0a22a15e4fd4b25b70f6a001dedfa4fbf2c64e923901f7ba3b1ab795bea266"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/tabStripMembership.js",
+          "size": 5815,
+          "sha256": "8f365ceaad569381a980e3cd26bee80f285d1998f2a340b82d0befb989eba74a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/templateVariables.js",
+          "size": 27817,
+          "sha256": "95ee57cdb469652fe8677720089376b9ea44a8bca06f29f14b6988cc06104e0d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/theme-types.js",
+          "size": 2274,
+          "sha256": "1e179f3475d714651cdec0d07924dab05fc7f5952e9c228b8e09533ed3901bf5"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/themeGloss.js",
+          "size": 3801,
+          "sha256": "308dfff09bc61070da18a0b39a686a47ffb39227cd036fd8b0f9bcfea81448ab"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/themes.js",
+          "size": 24603,
+          "sha256": "ebaa207f5807da12087aeb3ad8ed8b94b8a4542ee4114bc1b6af3e63ab70442b"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/toastClickAction.js",
+          "size": 4041,
+          "sha256": "c7ace188d2cf624163ff32509e80be5dea168a351fd08ea9c54409d2425a3dea"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/toastDuration.js",
+          "size": 1608,
+          "sha256": "931315f3741865ff5d1e371339749bb13d5e91265efc1a0d420552ca44d33fba"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/toastPosition.js",
+          "size": 3862,
+          "sha256": "ee388a0aff273ed9d35d96f1ff47fc7da8524e6aa49cb07a951b1ae71891e99f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/toastWidth.js",
+          "size": 3889,
+          "sha256": "56620173cd7258dd95a61ab8c27d06859e08acf7b0ea37d95e725d16a91b2195"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/tokenSpeed.js",
+          "size": 24389,
+          "sha256": "c032d94caae8e2ea0cc2d1d9eab8fca498a62711f9c1ef33d80af15b8799643c"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/tokenUsage.js",
+          "size": 1697,
+          "sha256": "81ce00b740ce03021147b79a27b01d623befc376fbbc56dc96c548e990d6ea02"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/toolOutput.js",
+          "size": 5060,
+          "sha256": "f179c60983281b07c32ee43abd5e602ae2979362560946680499101026602802"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/treeUtils.js",
+          "size": 5534,
+          "sha256": "978803100766b27f130d24c93f5af757770118456385155c5aa061c4cb1151dc"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/turnUsageLedger.js",
+          "size": 5368,
+          "sha256": "726930e44ded2e2e91d7260c20b57f3022aa6d74f9c308e2c8cfa6b17b4e7c3a"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/types.js",
+          "size": 3891,
+          "sha256": "c864426603144cbbef1a2e3c42c07889831b069451e079248040a854d3bb8283"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/typography.js",
+          "size": 11837,
+          "sha256": "302592e5568fdbb6650e01e523ae5ce0eae488a42632641391a4c1cb6cbb128d"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/typographyPresets.js",
+          "size": 6850,
+          "sha256": "b248c88c708ede6b6e78ed64daa50ca029d360937be86cd6080903c83fe62f36"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/typographySnapshot.js",
+          "size": 6137,
+          "sha256": "9372c27fce76001946de247b632935e417f455678aef7aa7fc16c531033173a7"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/uiSurfaces.js",
+          "size": 10993,
+          "sha256": "d208795383b4a854b1b8afc922d6371fa43c0ef24960b0a8fd3c7f98234d5674"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/urlRoutingHint.js",
+          "size": 2387,
+          "sha256": "dc38a371f7ee08864daf5058a6cc988fffde194ca0f7b6ad4980e22e50207911"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/usageDashboardReads.js",
+          "size": 5150,
+          "sha256": "387efea040eb46e3be6c45e4cb2753765604be2cdd4b6488115b11d6bd2e8748"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/usagePeaks.js",
+          "size": 2957,
+          "sha256": "9ea8e8c2d90b806f903cb571468c945802f06ea6d5ff9a1e81c66a7797c72916"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/usageQuota.js",
+          "size": 2376,
+          "sha256": "b1a7da26d63a3d85d6d0566977a7734145cd5226327f5e5ac3b63146e382f891"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/usageStats.js",
+          "size": 5788,
+          "sha256": "c8508c35686b9533e6ec7ff9e96721b5b544f9ed7ce936753d4b05e473ecfc01"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/userDataDir.js",
+          "size": 10053,
+          "sha256": "c6e75ab86b8a1a524821967a48cb9998ab491f06b08da62e7144f65d46c675d6"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/uuid.js",
+          "size": 634,
+          "sha256": "3f4f1426a9a11d8c6ee5ffec17896b70b18df2921184fcbcc0669ea998868243"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/webClientConfig.js",
+          "size": 1227,
+          "sha256": "15fa47d97d79a0a779ae59d132f062d785a95cecf4f32e68eaeb69df20510e55"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/webLogin.js",
+          "size": 4696,
+          "sha256": "c3111663b6ed9811a370a7c962d04eeb8c0b253b9f41f6a04de95db2675a4c18"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/window-types.js",
+          "size": 2407,
+          "sha256": "1870abe16869d2644bbcf9f57cca777cf3799a449add6c1b60c88dee58c1f72f"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/windowCommands.js",
+          "size": 3691,
+          "sha256": "585d203b9d26ba289298c0d703b3af173638c2bf5a8581ab859f8be47b89c140"
+        },
+        {
+          "path": "app.asar.unpacked/dist/shared/worktreePaths.js",
+          "size": 1350,
+          "sha256": "2645a7fa4e7b6c144290638828d8453eacd12187914b7d11f7653f6cb4ed5bb3"
+        },
+        {
+          "path": "maestro-cli.js",
+          "size": 5456017,
+          "sha256": "297a70abd64fcdb7c13bcc9429b52dd09bb6723712291f9a61d140fd6ade0e88"
+        },
+        {
+          "path": "prompts/core/_file-access-rules.md",
+          "size": 5337,
+          "sha256": "01f11fc5503d68768afa6b11804c24df9ccf3f67f484d5cce69da03c7eb106d5"
+        },
+        {
+          "path": "prompts/core/group-chat-participant-request.md",
+          "size": 4158,
+          "sha256": "612e7ab843f10d00942f0718c3902087d5ce16230668c4139fe4a64c8c521e42"
+        },
+        {
+          "path": "prompts/core/maestro-system-prompt.md",
+          "size": 25183,
+          "sha256": "4c361bc7da35f85284b2d387f3a20591d16824e1d2c78f91db41304604218075"
         }
       ]
     }

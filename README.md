@@ -1,10 +1,60 @@
-# Maestro v1.0.4 定制版（SolidWorks MCP 自动配置 + 全主题适配 + 群聊直选成员）
+# Maestro 1.0.4 定制版（Windows · v1.0.4-custom.2）
 
 > **衍生声明与开源协议**：本项目基于上游 **[RunMaestro/Maestro](https://github.com/RunMaestro/Maestro)** 官方 **`v1.0.4`**（作者：Pedram Amini，提交 `508ef120`）修改定制而来，定制修改者为 **Liyuan**（`2026-11-28`）。本项目整体继续遵循并继承上游的 **GNU Affero General Public License v3.0（`AGPL-3.0`）** 开源协议，完整协议文本见根目录 [LICENSE](LICENSE)。
 
----
+## 安装 v1.0.4-custom.2（Windows）
 
-## 一、相对原版 Maestro `v1.0.4` 的新增与增强功能
+本版用于已有的 Maestro 1.0.4 Windows 桌面安装。完整 ZIP 包含桌面 ASAR、外置 CLI 运行文件、3 份提示词及 Node.js 安装助手。[正式发布页](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.2) · [下载 ZIP](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.2/maestro-1.0.4-custom.2-win-package.zip)
+
+| 实物 | 字节数 | SHA-256 |
+|---|---:|---|
+| `maestro-1.0.4-custom.2-win-package.zip` | 132,219,533 | `921f8308dc2a41ec29758fcbb5ad2ded41eb422e5fe4a966084c07df78395a41` |
+| ZIP 内的 `app.asar` | 519,338,115 | `969f16c2129bc5fdf78fb3caa2f3d091f686ab2e13452b482aff0ed41007565d` |
+
+下载后用 `Get-FileHash -Algorithm SHA256 .\maestro-1.0.4-custom.2-win-package.zip` 核对摘要，完整解压。退出 Maestro（包括后台进程），在解压目录以同一 Windows 用户的管理员 PowerShell 执行以下命令。需要可用的 Node.js，发布验证使用 Node.js 26。
+
+```powershell
+node .\Install-Candidate.cjs
+```
+
+默认只安装程序资源并回读校验，保留现有安全策略。目标是 `%ProgramFiles%\Maestro 1.0.4\resources`。如需加入自动审核目录，可在执行安装助手时显式指定。目录必须已经存在，`--add-work-dir` 可重复使用，`--add-desktop` 读取 Windows 实际桌面位置。
+
+```powershell
+node .\Install-Candidate.cjs --help
+node .\Install-Candidate.cjs --add-work-dir 'D:\Projects' --add-desktop
+```
+
+若需要整个非系统盘的可用目录，可将示例中的 `D:\Projects` 改为 `D:\`。助手沿用 Maestro 的路径校验，保留原有工作目录和 DSH 放宽选项。备份位于 `%LOCALAPPDATA%\MaestroCandidateBackups\maestro-1.0.4-*`。安装失败时助手自动按相反顺序回滚。成功后如需手动恢复，先退出 Maestro，再按对应 `backup.json` 的 `saved`、`target` 和 SHA-256 恢复已备份文件。没有 `saved` 的条目表示该目标在安装前不存在。
+
+ZIP 是程序资源更新包。首次使用 SolidWorks MCP 且原安装缺少配套资源时，将本标签 `release/resources/solidworks-mcp/` 的 124 个文件按相同目录结构复制到 Maestro 的 `resources/solidworks-mcp/`。本标签对 SolidWorks 说明文档和来源清单做了路径脱敏，仓库内的配套摘要已更新。ZIP 内构建清单的 SolidWorks 摘要记录原验收快照。已有配套资源可继续使用。[SolidWorks 随包文件](release/resources/solidworks-mcp)
+
+## 本版变更
+
+- 自动审核增加统一的路径策略、安全网关与高风险确认。单聊、群聊和外置 CLI 使用同一套有效目录，设置页支持选择文件夹和添加实际桌面。
+- 非系统盘根作为全局可写范围时，Codex 和 Antigravity 在每轮启动前展开安全的顶层子目录，排除活动存储、系统卷目录及不安全的联接点。盘根散文件不在这组附加目录中。
+- Windows 上的 DeepSeek Harness / DSH GPT 默认保留 `workspace-write`。用户在设置中主动放宽后，进程以 `danger-full-access` 运行。此时系统、凭据与 Maestro 存储的红线依赖 Maestro 规则及提示词，Windows 厂商沙箱不再提供磁盘或终端隔离。
+- 恢复自定义存储位置下的既有会话与工作目录，修复窄窗口输入工具栏重叠。保留汉化、SolidWorks MCP、Keil、DeepSeek Harness，以及本地 DeepSeek 主持人 `--patch moderator`。
+- 已验收运行时共 8 套 511 项，506 通过、0 失败、5 项真实厂商 CLI 测试跳过。公开版另外运行了脚本与测试夹具回归，并在模拟 Windows 安装目录验证默认安装、显式目录、存储红线和失败回滚。
+
+## 从公开基线重建与校验
+
+本项目从上游 Maestro `v1.0.4` 派生。custom.2 验收时读取的前序定制基线 SHA-256 为 `b914d228e93bbc7cb445034079fafd54ba7c0bebb636bfb847e92bab1aa0d1cd`。公开的 custom.1 附件整体摘要不同，其 `node_modules` 目录元数据与 347,092,543 字节保留区已核实一致，保留区 SHA-256 为 `d1778013f1e0cb9dfedadf85bfa5a17d8aeda91c261edb4416fd664bd00ecdce`。构建器从基线保留这部分数据，归档内的 `dist/` 和 `package.json` 则由本标签的 `work/` 生成。
+
+在本标签的仓库根目录运行。先下载旧版公开 ASAR 并校验其完整 SHA-256，再进行构建。`@electron/asar` 是离线回读校验用的开发依赖。
+
+```powershell
+gh release download v1.0.4-custom.1 -R guoguo0228/maestro-1.0.4-custom --pattern app.asar --output .\custom.1-baseline.asar
+node .\scripts\build_release_asar.js --source .\custom.1-baseline.asar --expected-source-prefix 8e871dd76d019ea72396544626e2e2186655de48382b32999645f30c4009cf13 --work .\work --output .\release-option-c\app.asar
+npm install --no-save --package-lock=false @electron/asar@4.3.4
+node .\scripts\verify_release_asar.js --target .\release-option-c\app.asar --baseline .\custom.1-baseline.asar --work .\work --allow-dist-changes
+node .\scripts\stage-external-cli.js --source .\work --out .\release-option-c\external-cli
+node .\scripts\preflight-external-cli.js --source .\work --resources .\release-option-c\external-cli\resources
+Get-FileHash -Algorithm SHA256 .\release-option-c\app.asar
+```
+
+三份外置提示词位于 `work/prompts/core/`。Git 标签中的助手位于 `release/Install-Candidate.cjs`，正式 ZIP 已将它与提示词、外置 CLI 和本版校验清单放在所需位置。`release/manifest.json` 及旧 PowerShell 安装脚本属于前序发布流程。[上版说明](https://github.com/guoguo0228/maestro-1.0.4-custom/tree/v1.0.4-custom.1)
+
+## custom.1 开始提供的基础功能：相对原版 Maestro `v1.0.4` 的新增与增强功能
 
 1. **SolidWorks 自动检测与 MCP 一键配置**
    - 主进程在窗口就绪后异步探测 Windows 本机 SolidWorks 安装状态、年份版本，以及兼容智能体客户端（`Codex` 与 `Antigravity`）；
@@ -36,7 +86,7 @@
 
 ## 二、相对原版 Maestro `v1.0.4` 的变更文件清单与目录结构
 
-### 1. 相对官方 `v1.0.4` `app.asar` 的差异文件（共 `13` 个新增、`9` 个修改、`0` 个删除）
+### 1. custom.1 相对官方 `v1.0.4` `app.asar` 的差异文件（共 `13` 个新增、`9` 个修改、`0` 个删除）
 
 - **新增文件（13 个）**
   - `dist/main/engineering/cache.js` — TTL 缓存与 single-flight 并发控制
@@ -76,59 +126,3 @@ maestro-1.0.4-custom/
 ├─ LICENSE                 # GNU AGPL-3.0 完整协议原文
 └─ README.md
 ```
-
----
-
-## 三、获取 `release/app.asar` 与本机部署方法
-
-> **说明**：由于 GitHub 单文件上传限制为 `100 MB`，预构建的 `release/app.asar`（约 `495 MB` / `518,934,019` 字节）未直接提交到 Git 对象库，可通过以下任意一种方式获取后再执行部署。
->
-> - **仓库主页**：[https://github.com/guoguo0228/maestro-1.0.4-custom](https://github.com/guoguo0228/maestro-1.0.4-custom)
-> - **最新发布页**：[https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.1](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.1)
-
-### 方式 A：直接从 GitHub Releases 下载预构建包
-
-1. 从本仓库 **[`v1.0.4-custom.1` Release 页面](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.1)** 下载预构建附件 [`app.asar`](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.1/app.asar)（以及同步校验清单 [`manifest.json`](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.1/manifest.json)）；
-2. 将 `app.asar` 放入本仓库的 `release\app.asar` 位置；
-3. （可选）核对其文件大小与 SHA-256 与 [`release/manifest.json`](release/manifest.json) 中的 `releaseAppAsar` 字段一致（`518934019` 字节，`8e871dd76d019ea72396544626e2e2186655de48382b32999645f30c4009cf13`）。
-
-### 方式 B：基于官方 Maestro 1.0.4 本地重建 `release/app.asar`
-
-若本机已安装未修改的官方 Maestro `1.0.4`（默认路径 `C:\Program Files\Maestro 1.0.4\resources\app.asar`，基线 SHA-256 前缀 `36dec301`），可直接在仓库根目录执行以下命令从零重建：
-
-```powershell
-# 1. 提取官方 1.0.4 dist/ 与 package.json 到临时基线目录（若已备份原包，请把 --source 指向原包）
-node .\scripts\extract_baseline.js --source "C:\Program Files\Maestro 1.0.4\resources\app.asar" --force
-
-# 2. 保留官方 node_modules 并将本仓库 work/ 增量重打包至 release/app.asar
-node .\scripts\build_release_asar.js --source "C:\Program Files\Maestro 1.0.4\resources\app.asar" --work .\work --output .\release\app.asar
-
-# 3. 校验归档结构、全部 SHA-256 块与 dist 差异（需要已安装或通过 npx 缓存提供 @electron/asar）
-npx -y @electron/asar --version
-node .\scripts\verify_release_asar.js --target .\release\app.asar --baseline "C:\Program Files\Maestro 1.0.4\resources\app.asar" --work .\work --allow-dist-changes
-
-# 4. 如需刷新本地 manifest.json
-node .\scripts\generate_release_manifest.js --release-dir .\release --require-app-asar --require-solidworks-mcp
-```
-
-### 部署、校验与回滚命令
-
-部署前请**完全退出所有 Maestro 窗口与后台进程**；若安装目录位于 `C:\Program Files\Maestro 1.0.4`，请**以管理员身份运行 PowerShell**：
-
-```powershell
-# 安装或从旧定制版本升级（首次安装会自动备份原包为 app.asar.before-sw-groupselect）
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\release\Install-MaestroCustom.ps1" -StartMaestro
-
-# 若安装在自定义路径，可显式指定 -MaestroDir
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\release\Install-MaestroCustom.ps1" -MaestroDir "D:\Apps\Maestro 1.0.4" -StartMaestro
-
-# 安装后完整性校验（核对 app.asar 与 124 个 solidworks-mcp 文件哈希）
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\release\Verify-MaestroCustom.ps1"
-
-# 回滚恢复官方 app.asar（默认保留 solidworks-mcp；加 -RemoveResources 一并清理）
-powershell -NoProfile -ExecutionPolicy Bypass -File ".\release\Rollback-MaestroCustom.ps1" -RemoveResources -StartMaestro
-```
-
-> **使用提示**
-> - 点击配置连接器后，界面提示 **「配置已写入用户级配置文件；当前会话不会热加载，请开启新会话。」** —— 表示 SolidWorks MCP 配置已分别写入当前 Windows 用户的全局 `~/.codex/config.toml` 或 `~/.gemini/config/mcp_config.json`，**已有运行中的对话不会热重载新 MCP 工具，请在完成配置后新开对话会话使用**；
-> - 当前连接器原生支持的客户端为 **`Codex`** 与 **`Antigravity`**。

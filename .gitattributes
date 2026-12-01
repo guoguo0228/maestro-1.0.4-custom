@@ -1,0 +1,7 @@
+# Keep release inputs identical across Windows and Unix checkouts.
+work/dist/** -text
+work/package.json -text
+work/prompts/core/** -text
+staging_security/** -text
+release/resources/solidworks-mcp/** -text
+release/Install-Candidate.cjs -text

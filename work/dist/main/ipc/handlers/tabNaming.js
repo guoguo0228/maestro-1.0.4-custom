@@ -104,6 +104,11 @@ function registerTabNamingHandlers(deps) {
                 });
                 return null;
             }
+            // The naming task is text-only. This CLI has neither no-tools nor
+            // read-only execution, so derive the title locally.
+            if (effectiveAgentType === 'antigravity') {
+                return config.userMessage.trim().split(/\r?\n/, 1)[0].slice(0, 60) || null;
+            }
             // Build the prompt: combine the tab naming prompt with the user's message
             const fullPrompt = `${(0, prompt_manager_1.getPrompt)('tab-naming')}\n\n---\n\nUser's message:\n\n${config.userMessage}`;
             // Build agent arguments - read-only mode, runs in parallel
@@ -239,12 +244,15 @@ function registerTabNamingHandlers(deps) {
             // of shell escaping (local spawn -> SSH -> remote zsh -> bash -c).
             let shouldSendPromptViaStdin = false;
             let promptAlreadyInArgs = false;
-            if (config.sessionSshRemoteConfig?.enabled && config.sessionSshRemoteConfig.remoteId) {
+            if (config.sessionSshRemoteConfig?.enabled) {
                 const sshStoreAdapter = (0, ssh_remote_resolver_1.createSshRemoteStoreAdapter)(settingsStore);
                 const sshResult = (0, ssh_remote_resolver_1.getSshRemoteConfig)(sshStoreAdapter, {
                     sessionSshConfig: config.sessionSshRemoteConfig,
                 });
-                if (sshResult.config) {
+                if (!sshResult.config) {
+                    logger_1.logger.warn('自动标签命名未启动：未找到已启用的 SSH 目标。', LOG_CONTEXT);
+                    return null;
+                } else {
                     // Use the agent's command (not path) for remote execution
                     // since the path is local and remote host has its own binary location
                     let remoteCommand = agent.command;

@@ -44,6 +44,7 @@ const output_parser_1 = require("../group-chat/output-parser");
 const agent_args_1 = require("../utils/agent-args");
 const claudeTokenMode_1 = require("../../shared/claudeTokenMode");
 const agentMetadata_1 = require("../../shared/agentMetadata");
+const { unacceptedProviderDenial, checkProviderLaunchReconfirmation, isAcceptedLocalProvider } = require("../security/local-managed-launch");
 const logger_1 = require("../utils/logger");
 const sentry_1 = require("../utils/sentry");
 const idle_watchdog_1 = require("../utils/idle-watchdog");
@@ -259,6 +260,7 @@ async function startCrossAgentRequest(request, opts) {
     const { processManager, agentDetector, sshStore, getTargetSession, onChunk } = opts;
     const writable = opts.writable ?? false;
     const target = getTargetSession(request.targetSessionId);
+    if (!isAcceptedLocalProvider(target?.toolType, target?.sshRemoteConfig?.enabled)) opts.onDispatchReady?.();
     // Base fields shared by every chunk we emit for this request. targetToolType
     // / name fall back to the raw id when the session can't be resolved.
     const baseChunk = (overrides) => ({
@@ -273,13 +275,13 @@ async function startCrossAgentRequest(request, opts) {
         done: false,
         ...overrides,
     });
-    const emitError = (message) => {
+    const emitError = (message, code) => {
         logger_1.logger.warn(`${LOG_CONTEXT} ${message}`, LOG_CONTEXT, {
             requestId: request.requestId,
             targetSessionId: request.targetSessionId,
         });
         activeConsults.delete(request.requestId);
-        onChunk(baseChunk({ chunk: '', done: true, error: message }));
+        onChunk(baseChunk({ chunk: '', done: true, error: message, ...(code ? {code} : {}) }));
     };
     /**
      * Stop can land before the process exists: resolving the target agent's binary
@@ -298,6 +300,11 @@ async function startCrossAgentRequest(request, opts) {
     activeConsults.set(request.requestId, registration);
     if (!target) {
         emitError(`Target agent not found for session ${request.targetSessionId}`);
+        return;
+    }
+    const refusal = unacceptedProviderDenial(target.toolType, target.sshRemoteConfig?.enabled);
+    if (refusal) {
+        emitError(refusal);
         return;
     }
     // SSH awareness: fail loudly rather than leak the prompt to the local machine.
@@ -320,46 +327,78 @@ async function startCrossAgentRequest(request, opts) {
     const agentConfigValues = typeof target.customContextWindow === 'number' && target.customContextWindow > 0
         ? { ...baseAgentConfig, contextWindow: target.customContextWindow }
         : baseAgentConfig;
-    // Build args exactly like Group Chat: base args -> batch/json/cwd args ->
-    // custom-config overrides. Read-only (readOnlyMode: true), matching the Group
-    // Chat moderator: a consult answers a question, it does not edit the user's
-    // project. The moderator proves this path doesn't stall a batch `--print` run
-    // on an approval prompt.
-    //
-    // Continuity: when the source tab has consulted this target before, the
-    // renderer forwards the target's captured provider session id here. Passing it
-    // as `agentSessionId` makes buildAgentArgs append the agent's resume flag
-    // (`--resume <id>` etc.), so the target keeps memory of prior consults from the
-    // same source tab. Absent on the first mention (fresh session), exactly like a
-    // Group Chat participant's first turn.
-    const baseArgs = (0, agent_args_1.buildAgentArgs)(agent, {
-        baseArgs: [...agent.args],
-        prompt: fullPrompt,
-        cwd: target.cwd,
-        // A DELEGATION must ask for full access, never merely "not read-only".
-        //
-        // `readOnlyMode: false` selects `buildAgentArgs`' STANDARD branch, which
-        // emits no permission flags at all and leaves the agent on its interactive
-        // default. There is no approver in a `--print` run, so the first write tool
-        // call blocks forever: no output, no exit, no child process, and nothing on
-        // screen until the 10-minute idle watchdog kills it and throws the work
-        // away. That is strictly worse than read-only, which at least declines
-        // promptly - and the prompt has meanwhile TOLD the agent it "may apply
-        // changes directly", so it is guaranteed to try.
-        //
-        // `permissionMode` is therefore stated explicitly at both ends, keeping the
-        // args in agreement with the cwdGrant text above.
-        permissionMode: writable ? 'full' : 'readonly',
-        agentSessionId: request.resumeAgentSessionId,
-    });
-    const configResolution = (0, agent_args_1.applyAgentConfigOverrides)(agent, baseArgs, {
-        agentConfigValues,
-        sessionCustomModel: target.customModel,
-        sessionCustomEffort: target.customEffort,
-        sessionCustomArgs: target.customArgs,
-        sessionCustomEnvVars: target.customEnvVars,
-    });
     const sessionId = `${crossAgentTypes_1.CROSS_AGENT_SESSION_PREFIX}${request.requestId}`;
+    const permissionMode = writable ? (agent.capabilities?.supportsStandardPermissionMode ? 'standard' : 'full') : 'readonly';
+    const remote = target.sshRemoteConfig?.enabled === true;
+    const overrides = {
+        agentConfigValues, sessionCustomModel: target.customModel, sessionCustomEffort: target.customEffort,
+        sessionCustomArgs: target.customArgs, sessionCustomEnvVars: target.customEnvVars ?? opts.getCustomEnvVars?.(target.toolType),
+    };
+    const launchRequest = { entryPoint: 'cross-agent', agentId: target.toolType, mode: permissionMode, cwd: target.cwd,
+        maestroSessionId: target.id, agentSessionId: request.resumeAgentSessionId, overrides,
+        handoff: request.handoffAnswer !== undefined, reconfirmation: request.reconfirmation,
+        requireHostIsolation: request.requireHostIsolation, protectionLevel: request.protectionLevel,
+        isSshEnabled: remote, dataDir: opts.dataDir };
+    const refuseReconfirmation = gate => {
+        activeConsults.delete(request.requestId);
+        return { success: false, error: gate.reason, code: gate.code, reconfirmationTarget: gate.reconfirmationTarget };
+    };
+    let tokenMode = (0, claudeTokenMode_1.getClaudeTokenMode)(target, { sshEnabled: remote });
+    let launch, interactiveScript, relayPrepared = false;
+    const cleanupRelay = () => {
+        if (relayPrepared) {
+            relayPrepared = false;
+            require('../permission-relay/integration').cleanupSessionRelay(sessionId);
+        }
+    };
+    try {
+        const gate = checkProviderLaunchReconfirmation(launchRequest);
+        if (gate) {
+            if (!cancelRequested && gate.reconfirmationTarget) return refuseReconfirmation(gate);
+            throw Object.assign(new Error(gate.reason), { code: gate.code });
+        }
+        const additionalDirectories = [...(target.additionalDirectories ?? [])];
+        const writeSource = writable && request.handoffAnswer === undefined;
+        if (!remote && request.sourceCwd) additionalDirectories.push({ path: request.sourceCwd, read: true, write: writeSource });
+        const tokenDecision = require('../agents/resolveClaudeSpawnMode').resolveClaudeSpawnMode({
+            agent, tokenMode, command, sshEnabled: remote, sshRemoteId: target.sshRemoteConfig?.remoteId,
+            sessionCustomEnvVars: overrides.sessionCustomEnvVars ?? agentConfigValues.customEnvVars,
+            maestroPPath: target.maestroPPath, now: new Date(),
+        });
+        if (!remote && agent.id === 'claude-code') {
+            tokenMode = tokenDecision.mode;
+            if (tokenMode === 'interactive') interactiveScript = tokenDecision.maestroPBinPath;
+        }
+        launch = await (0, agent_args_1.prepareDelegatedLaunch)({
+            agent, command, sessionId, maestroSessionId: target.id, entryPoint: 'cross-agent', permissionMode, cwd: target.cwd,
+            handoff: request.handoffAnswer !== undefined, reconfirmation: request.reconfirmation,
+            requireHostIsolation: request.requireHostIsolation, protectionLevel: request.protectionLevel,
+            additionalDirectories, sourceDirectory: request.sourceCwd, writeSource, isSshEnabled: remote,
+            claudeResolvedMode: tokenDecision.mode, agentSessionId: request.resumeAgentSessionId,
+            prompt: fullPrompt, headlessTimeoutMs: CROSS_AGENT_MAX_DURATION_MS, overrides,
+        }, {
+            dataDir: opts.dataDir, dispatchMethod: 'spawn', getProcessManager: () => processManager,
+            prepareSecurityLaunch: opts.prepareSecurityLaunch ?? processManager.prepareSecurityLaunch?.bind(processManager),
+            preparePermissionRelayArgs: context => {
+                relayPrepared = true;
+                return require('../permission-relay/integration').preparePermissionRelayArgs(context);
+            },
+            warn: message => logger_1.logger.warn(message, LOG_CONTEXT),
+        });
+    } catch (error) {
+        cleanupRelay();
+        if (cancelRequested) {
+            activeConsults.delete(request.requestId);
+            onChunk(baseChunk({ done: true, canceled: true }));
+        } else if (error.code === 'PROVIDER_SANDBOX_RECONFIRM_REQUIRED') {
+            // The physical workspace can change between preflight and the executor's check.
+            const current = checkProviderLaunchReconfirmation(launchRequest);
+            if (current?.reconfirmationTarget) return refuseReconfirmation(current);
+            emitError(current?.reason ?? '启动目标已改变，请重新发起咨询。', current?.code ?? 'PROVIDER_SANDBOX_INVALID_TARGET');
+        } else emitError(error.message, error.code);
+        return;
+    }
+    opts.onDispatchReady?.();
     // Buffer the target's stream-json output; parse + emit once it exits. Each
     // 'data' event carries a delta (the ProcessManager clears its buffer after
     // every flush), so we append. handleExit flushes the final delta BEFORE
@@ -394,6 +433,7 @@ async function startCrossAgentRequest(request, opts) {
             capturedAgentSessionId = agentSessionId;
     };
     const cleanup = () => {
+        cleanupRelay();
         activeConsults.delete(request.requestId);
         processManager.off('data', onData);
         for (const evt of LIVENESS_EVENTS)
@@ -519,18 +559,23 @@ async function startCrossAgentRequest(request, opts) {
             agentId: target.toolType,
             agent,
             command,
-            args: configResolution.args,
-            cwd: target.cwd,
+            args: launch.args,
+            cwd: launch.cwd,
             prompt: fullPrompt,
-            customEnvVars: configResolution.effectiveCustomEnvVars ?? opts.getCustomEnvVars?.(target.toolType),
+            customEnvVars: launch.effectiveCustomEnvVars,
             agentConfigValues,
             sshRemoteConfig: target.sshRemoteConfig,
             sshStore,
-            tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(target, {
-                sshEnabled: !!target.sshRemoteConfig?.enabled,
-            }),
+            tokenMode,
             maestroPPath: target.maestroPPath,
-            processManager,
+            processManager: launch.execution ? {
+                spawn(spec) {
+                    if (interactiveScript && (spec.command !== process.execPath || spec.args[0] !== interactiveScript)) {
+                        throw new Error('Claude 启动模式已改变，请重新发起本次委派以建立权限中继。');
+                    }
+                    return (0, agent_args_1.dispatchGuardedAgent)(launch.execution, launch, spec);
+                },
+            } : processManager,
             readOnlyMode: !writable,
             // Background/orchestrated caller: maestro-p otherwise applies its own 300s
             // idle default and kills a still-working consult long before our budget.

@@ -10,7 +10,7 @@
  *
  * The invariant that motivates the whole module: a message the user typed is
  * never discarded without telling them. It is delivered, or it stays in the
- * queue and the chat pauses. There is no third outcome.
+ * queue with a per-message result for retry or inspection.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.emptyQueueState = emptyQueueState;
@@ -32,51 +32,19 @@ exports.parseQueueState = parseQueueState;
 function emptyQueueState() {
     return { items: [], paused: false };
 }
-/**
- * Add a user message to the end of the queue.
- *
- * Sending a NEW message also resumes: the user just demonstrated they want the
- * room running, and leaving the queue paused would silently hold their newest
- * message behind the older ones. Appending rather than jumping the line keeps
- * the order the user typed in, which is the whole reason the earlier messages
- * were queued instead of sent.
- */
+/** A repeated IPC delivery must not append or re-send the same message. */
 function enqueueMessage(state, item) {
-    // Un-pausing is not enough: the head may still carry a `failed` mark from an
-    // earlier attempt, and `canDrain` refuses a failed head. A queue that reports
-    // itself as running, offers no Resume control and sends nothing is a worse
-    // stall than a visible pause. So this resumes properly - same rule as the
-    // button - which clears the mark on the head.
-    return resumeQueue({ ...state, items: [...state.items, item] });
+    if (state.deliveredIds?.includes(item.id) || state.items.some(entry => entry.id === item.id)) return state;
+    return { ...state, items: [...state.items, item] };
 }
-/**
- * Whether a newly composed message has to be queued rather than sent directly.
- *
- * Busy is the original rule. The two additions exist so the queue cannot be
- * overtaken: if anything is already waiting, or the chat is paused, a message
- * sent right now would reach the moderator BEFORE messages the user typed
- * earlier. Order is the one thing a queue is for.
- */
 function mustQueue(state, moderatorIsIdle) {
-    return !moderatorIsIdle || state.items.length > 0 || state.paused;
+    return !moderatorIsIdle || state.items.some(item => !item.failed) || state.paused;
 }
-/**
- * Whether the drainer may send right now.
- *
- * Deliberately not "is there an item?". A paused queue holds, and a failed head
- * item is never retried on its own (a failure that does not clear itself - the
- * Encore Feature switched off, a missing binary - would otherwise re-fire on
- * every idle forever, which is a loop rather than a recovery).
- */
 function canDrain(state, moderatorIsIdle) {
-    if (state.paused || !moderatorIsIdle)
-        return false;
-    const head = state.items[0];
-    return head !== undefined && head.failed !== true;
+    return !state.paused && moderatorIsIdle && state.items.some(item => !item.failed && !item.sending);
 }
-/** Remove the head after it was delivered. Leaves `paused` alone. */
 function completeHead(state) {
-    return { ...state, items: state.items.slice(1) };
+    return state.items.length ? completeItem(state, state.items[0].id) : state;
 }
 /**
  * Mark an item as handed to the moderator.
@@ -99,66 +67,33 @@ function markSending(state, itemId) {
  * state unchanged when the id is gone, so a caller can notice and log it.
  */
 function completeItem(state, itemId) {
-    return { ...state, items: state.items.filter((item) => item.id !== itemId) };
+    if (!state.items.some(item => item.id === itemId)) return state;
+    return { ...state, items: state.items.filter(item => item.id !== itemId),
+        deliveredIds: [...(state.deliveredIds || []), itemId] };
 }
-/**
- * Put a message back at the FRONT, marked failed, with the queue paused.
- *
- * For a direct send that failed: it was handed over before anything queued
- * while it ran, so appending it would silently reorder the user's messages. It
- * also keeps the failed item where Resume can actually clear it, since Resume
- * only clears the head.
- */
 function requeueFailedAtFront(state, item, reason) {
-    return {
-        items: [{ ...item, failed: true, failureReason: reason }, ...state.items],
-        paused: true,
-    };
+    return failItem({ ...state, items: [item, ...state.items.filter(entry => entry.id !== item.id)] }, item.id, reason);
 }
-/**
- * Record that a specific item could not be sent, BY ID.
- *
- * Same reasoning as `completeItem`: marking by position would blame an item that
- * was never attempted. The chat pauses either way, so the user decides.
- */
 function failItem(state, itemId, reason) {
-    return {
-        items: state.items.map((item) => item.id === itemId
-            ? { ...item, sending: undefined, failed: true, failureReason: reason }
-            : item),
-        paused: true,
-    };
+    return { ...state, items: state.items.map(item => item.id === itemId
+        ? { ...item, sending: undefined, failed: true, failureReason: reason } : item) };
 }
-/**
- * Record that the head item could not be sent.
- *
- * The item is KEPT and marked, and the chat pauses. Dropping it would lose the
- * user's words; retrying it unattended would spin. Pausing puts the decision in
- * front of the person who can actually fix the cause.
- */
 function failHead(state, reason) {
-    if (state.items.length === 0)
-        return { ...state, paused: true };
-    const [head, ...rest] = state.items;
-    return { items: [{ ...head, failed: true, failureReason: reason }, ...rest], paused: true };
+    return state.items.length ? failItem(state, state.items[0].id, reason) : state;
 }
-/** Hold the queue without touching its contents (Stop All, or a restored queue). */
-function pauseQueue(state) {
-    return { ...state, paused: true };
+function pauseQueue(state, pauseReason = 'user') {
+    return { ...state, paused: true, pauseReason };
 }
-/**
- * Let the queue run again.
- *
- * Clears the `failed` mark on the head, because resuming IS the user's decision
- * to try it again. Leaving the mark would make `canDrain` refuse forever and the
- * resume control would do nothing, which reads as a dead button.
- */
-function resumeQueue(state) {
-    if (state.items.length === 0)
-        return { ...state, paused: false };
-    const [head, ...rest] = state.items;
-    const { failed: _failed, failureReason: _failureReason, ...cleanHead } = head;
-    return { items: [cleanHead, ...rest], paused: false };
+function resumeQueue(state, itemId) {
+    const retryId = itemId ?? (state.paused && state.items.find(item => item.failed && !item.deliveryUncertain)?.id);
+    const items = state.items.map(item => {
+        if (item.id !== retryId || !item.failed || item.deliveryUncertain) return item;
+        const { failed, failureReason, ...ready } = item;
+        return ready;
+    });
+    if (itemId != null) return { ...state, items };
+    const { pauseReason, ...running } = state;
+    return { ...running, items, paused: false };
 }
 /**
  * Drop one item by id. Used by the per-item remove control.
@@ -215,9 +150,20 @@ function parseQueueState(raw) {
         throw new Error('Queue file has no items array');
     }
     for (const item of record.items) {
-        if (!item || typeof item !== 'object' || typeof item.id !== 'string') {
+        if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.length) {
             throw new Error('Queue file contains a malformed item');
         }
     }
-    return { items: record.items, paused: record.paused === true };
+    if (record.deliveredIds !== undefined && (!Array.isArray(record.deliveredIds) ||
+        !record.deliveredIds.every(id => typeof id === 'string'))) throw new Error('Queue delivery history is malformed');
+    const delivered = new Set(record.deliveredIds || []);
+    const seen = new Set(delivered);
+    const items = record.items.filter(item => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+    });
+    return { items, paused: record.paused === true,
+        ...(record.pauseReason ? { pauseReason: record.pauseReason } : {}),
+        ...(delivered.size ? { deliveredIds: [...delivered] } : {}) };
 }

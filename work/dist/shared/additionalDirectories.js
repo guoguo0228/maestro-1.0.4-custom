@@ -31,6 +31,8 @@ exports.dirsWithAnyAccess = dirsWithAnyAccess;
 exports.dirsWithWriteAccess = dirsWithWriteAccess;
 exports.repeatDirFlag = repeatDirFlag;
 exports.formatAdditionalDirectoriesForPrompt = formatAdditionalDirectoriesForPrompt;
+exports.formatLaunchScopeForPrompt = formatLaunchScopeForPrompt;
+exports.applyLaunchScopeToPrompt = applyLaunchScopeToPrompt;
 /**
  * Expand a leading `~` against the given home directory.
  *
@@ -151,7 +153,7 @@ function formatAdditionalDirectoriesForPrompt(dirs) {
         : '| Directory | Access |\n| --------- | ------ |';
     return `## Additional Directories
 
-The Conductor has granted you access to these directories in addition to your working directory. The listed permission is a hard rule, exactly like the working-directory restriction above:
+Use the listed access for this run. A writable directory outside the conversation workspace needs no extra confirmation solely because of its location.
 
 - **Read + Write** - read from and write to this directory and its subdirectories.
 - **Read only** - read freely; never create, modify, move, or delete anything inside it.
@@ -160,5 +162,47 @@ ${hasNotes ? '\nThe Notes column is a hint from the Conductor on what a director
 ${header}
 ${rows}
 
-These grants are additive. Every other directory outside your working directory remains read-only for reference and off-limits for writes. If a task needs access this list does not cover, say so instead of reaching outside it.`;
+System and credential locations and Maestro's own storage remain protected inside every listed directory. Read-only mode, soft protection and destructive-action approvals still apply.`;
+}
+
+const scopeStart = '<!-- maestro:launch-file-scope -->';
+const scopeEnd = '<!-- /maestro:launch-file-scope -->';
+
+function formatLaunchScopeForPrompt(scope) {
+    const readOnly = scope.permissionMode === 'readonly';
+    const dirs = (scope.promptDirs || []).map(dir => readOnly ? { ...dir, write: false } : dir);
+    const sections = [scopeStart, '## File access for this run'];
+    if (readOnly) sections.push('This run is read-only.');
+    if (scope.cwd) sections.push('Tool working directory: ' + JSON.stringify(scope.cwd) + '.');
+    if (scope.agentId === 'deepseek-harness' && scope.platform === 'win32' && scope.permissionMode === 'standard') {
+        if (scope.dshRelaxed === true) {
+            sections.push('Windows DeepSeek Harness is using danger-full-access for this run. Its native file and terminal sandbox is disabled. Limit changes to the writable directories listed for this run. Never modify system directories, credentials, or Maestro storage, including through shell commands, child processes or MCP tools.');
+            if (scope.protectedStoragePath) sections.push('Protected Maestro storage directory: ' + scope.protectedStoragePath);
+        } else {
+            sections.push('Windows DeepSeek Harness uses workspace-write for this run. File changes are limited to its tool working directory. Cross-workspace access requires the separate DSH option in Security settings and an executor that enforces the protected paths.');
+        }
+    }
+    sections.push(formatAdditionalDirectoriesForPrompt(dirs) ||
+        'No additional directories were granted for this run. System and credential locations and Maestro storage remain protected.');
+    sections.push(scopeEnd);
+    return sections.join('\n\n');
+}
+
+// Apply this only to Maestro's system template or its generated metadata. User
+// messages and chat history can contain the same Markdown and must stay intact.
+function applyLaunchScopeToPrompt(text, scope) {
+    const generated = formatLaunchScopeForPrompt(scope);
+    const placeholder = '{{ADDITIONAL_DIRECTORIES}}';
+    let source = String(text ?? '').replace(/<!-- maestro:launch-file-scope -->[\s\S]*?<!-- \/maestro:launch-file-scope -->/g, placeholder);
+    // Existing installations expand the placeholder in the renderer before IPC.
+    // Match the generated opening and closing sentences, not a custom heading.
+    source = source.replace(/^## Additional Directories\r?\n\r?\nThe Conductor has granted you access to these directories[^\n]*\r?\n(?:(?!^## |^These grants are additive)[^\n]*\n)*^These grants are additive[^\n]*reaching outside it\.[ \t\r]*$/gm, placeholder);
+    source = source.replace(/^## Additional Directories\r?\n\r?\nUse the listed access for this run\.[^\n]*\r?\n(?:(?!^## |^System and credential locations)[^\n]*\n)*^System and credential locations[^\n]*destructive-action approvals still apply\.[ \t\r]*$/gm, placeholder);
+    if (!source.includes(placeholder)) return [source, generated].filter(Boolean).join('\n\n');
+    let inserted = false;
+    return source.replace(/\{\{ADDITIONAL_DIRECTORIES\}\}/g, () => {
+        if (inserted) return '';
+        inserted = true;
+        return generated;
+    });
 }

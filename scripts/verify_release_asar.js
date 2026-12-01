@@ -1,7 +1,6 @@
 'use strict';
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
@@ -14,7 +13,6 @@ function parseArgs(argv) {
     target: null,
     baseline: DEFAULT_BASELINE,
     work: null,
-    asarDir: null,
     allowDistChanges: false,
     expectedUnpackedCount: 204,
   };
@@ -23,70 +21,12 @@ function parseArgs(argv) {
     if (k === '--target' && argv[i + 1]) args.target = argv[++i];
     else if (k === '--baseline' && argv[i + 1]) args.baseline = argv[++i];
     else if (k === '--work' && argv[i + 1]) args.work = argv[++i];
-    else if (k === '--asar-dir' && argv[i + 1]) args.asarDir = argv[++i];
     else if (k === '--allow-dist-changes') args.allowDistChanges = true;
     else if (k === '--expected-unpacked' && argv[i + 1]) args.expectedUnpackedCount = Number(argv[++i]);
     else throw new Error(`Unknown argument: ${k}`);
   }
   if (!args.target) throw new Error('Missing required --target <asarPath>');
   return args;
-}
-
-function asarFilesInDir(dir) {
-  if (!dir) return null;
-  for (const libDir of [path.join(dir, 'lib'), dir]) {
-    const diskJs = path.join(libDir, 'disk.js');
-    const asarJs = path.join(libDir, 'asar.js');
-    if (fs.existsSync(diskJs) && fs.existsSync(asarJs)) {
-      const pkgJson = path.join(path.dirname(libDir), 'package.json');
-      let version = null;
-      if (fs.existsSync(pkgJson)) {
-        try {
-          version = JSON.parse(fs.readFileSync(pkgJson, 'utf8')).version || null;
-        } catch {}
-      }
-      return { diskJs, asarJs, version };
-    }
-  }
-  return null;
-}
-
-function resolveAsarModule(explicitDir) {
-  if (explicitDir) {
-    const hit = asarFilesInDir(path.resolve(explicitDir));
-    if (!hit) throw new Error(`--asar-dir does not contain lib/disk.js and lib/asar.js: ${explicitDir}`);
-    return hit;
-  }
-
-  if (process.env.ASAR_PKG_DIR) {
-    const hit = asarFilesInDir(path.resolve(process.env.ASAR_PKG_DIR));
-    if (hit) return hit;
-  }
-
-  try {
-    const pkgDir = path.dirname(require.resolve('@electron/asar/package.json'));
-    const hit = asarFilesInDir(pkgDir);
-    if (hit) return hit;
-  } catch {}
-
-  const npxRoots = [
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'npm-cache', '_npx') : null,
-    path.join(os.homedir(), '.npm', '_npx'),
-  ].filter(Boolean);
-
-  for (const npxRoot of npxRoots) {
-    if (!fs.existsSync(npxRoot)) continue;
-    for (const ent of fs.readdirSync(npxRoot, { withFileTypes: true })) {
-      if (!ent.isDirectory()) continue;
-      const candDir = path.join(npxRoot, ent.name, 'node_modules', '@electron', 'asar');
-      const hit = asarFilesInDir(candDir);
-      if (hit) return hit;
-    }
-  }
-
-  throw new Error(
-    'Unable to locate @electron/asar. Install @electron/asar, warm npx cache (`npx -y @electron/asar --version`), or pass --asar-dir <path>.',
-  );
 }
 
 function walkTreeEntries(tree) {
@@ -188,10 +128,17 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!fs.existsSync(args.target)) throw new Error(`Target ASAR not found: ${args.target}`);
   if (!fs.existsSync(args.baseline)) throw new Error(`Baseline ASAR not found: ${args.baseline}`);
-  const asarPkg = resolveAsarModule(args.asarDir);
-
-  const diskMod = await import(pathToFileURL(asarPkg.diskJs).href);
-  const asarMod = await import(pathToFileURL(asarPkg.asarJs).href);
+  let asarEntry;
+  try {
+    asarEntry = require.resolve('@electron/asar');
+  } catch (cause) {
+    throw new Error('ASAR verifier requires @electron/asar@4.3.4. Run npm install --no-save --package-lock=false @electron/asar@4.3.4 in the repository root.', { cause });
+  }
+  const libDir = path.dirname(asarEntry);
+  const version = JSON.parse(fs.readFileSync(path.join(libDir, '..', 'package.json'), 'utf8')).version;
+  if (version !== '4.3.4') throw new Error('ASAR verifier requires @electron/asar@4.3.4 (found ' + version + ').');
+  const diskMod = await import(pathToFileURL(path.join(libDir, 'disk.js')).href);
+  const asarMod = await import(pathToFileURL(asarEntry).href);
 
   // Official @electron/asar@4.3.4 header + schema validation on both target and baseline
   const targetRaw = diskMod.readArchiveHeaderSync(args.target);
@@ -327,7 +274,7 @@ async function main() {
 
   console.log(JSON.stringify({
     verified: true,
-    electronAsarVersion: asarPkg.version || 'unknown',
+    electronAsarVersion: '4.3.4',
     target: args.target,
     baseline: args.baseline,
     targetSize: targetStatSize,

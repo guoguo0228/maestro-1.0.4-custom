@@ -51,10 +51,8 @@ exports.AGENT_DEFINITIONS = [
         resumeArgs: (sessionId) => ['--resume', sessionId], // Resume with session ID; works for both api and interactive (forwarded by maestro-p)
         readOnlyArgs: ['--permission-mode', 'plan'], // Read-only/plan mode
         readOnlyCliEnforced: true, // CLI enforces read-only via --permission-mode plan
-        // `--add-dir` allows tool access to a dir (read AND write), so it maps to
-        // every grant the user made. It cannot express "write but never read" -
-        // the {{ADDITIONAL_DIRECTORIES}} prompt block carries that rule.
-        additionalDirArgs: (dirs) => (0, additionalDirectories_1.repeatDirFlag)('--add-dir', (0, additionalDirectories_1.dirsWithAnyAccess)(dirs)),
+        // This flag grants writes too. Keep read-only grants in the prompt.
+        additionalDirArgs: (dirs) => (0, additionalDirectories_1.repeatDirFlag)('--add-dir', (0, additionalDirectories_1.dirsWithWriteAccess)(dirs)),
         noToolsArgs: ['--tools', ''], // `--tools ""` disables every built-in tool (used by tab naming)
         modelArgs: (modelId) => ['--model', modelId], // Model selection: claude --model sonnet
         // Disable Claude Code's background-task feature across every spawn path (desktop UI, CLI batch, --live, SSH).
@@ -104,15 +102,17 @@ exports.AGENT_DEFINITIONS = [
         // Base args for interactive mode (no flags that are exec-only)
         args: [],
         // Codex CLI argument builders
-        // Batch mode: codex [-C dir] exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check [resume <id>] -- "prompt"
+        // Standard batch mode: codex [-C dir] exec --json --approve-for-me --skip-git-repo-check [resume <id>] -- "prompt"
         // Read-only mode: codex [-C dir] exec --json --sandbox read-only --skip-git-repo-check [resume <id>] -- "prompt"
         // `-C` is a root-level global flag and MUST appear before the `exec` subcommand
         // or Codex silently ignores it (see #959). buildAgentArgs prepends workingDirArgs accordingly.
         // Sandbox modes:
-        //   - Default (YOLO): --dangerously-bypass-approvals-and-sandbox (full system access, required by Maestro)
+        //   - Standard: --approve-for-me selects the native workspace sandbox and reviewer.
         //   - Read-only: --sandbox read-only (can only read files)
         batchModePrefix: ['exec'], // Codex uses 'exec' subcommand for batch mode
-        batchModeArgs: ['--dangerously-bypass-approvals-and-sandbox', '--skip-git-repo-check'], // Args only valid on 'exec' subcommand
+        batchModeArgs: ['--skip-git-repo-check'],
+        standardArgs: ['--approve-for-me', '--skip-git-repo-check'],
+        fullAccessArgs: ['--dangerously-bypass-approvals-and-sandbox'],
         jsonOutputArgs: ['--json'], // JSON output format (must come before resume subcommand)
         resumeArgs: (sessionId) => ['resume', sessionId], // Resume with session/thread ID
         // Read-only/plan mode. Do NOT add --dangerously-bypass-approvals-and-sandbox
@@ -258,11 +258,10 @@ exports.AGENT_DEFINITIONS = [
         command: 'agy',
         args: [],
         batchModePrefix: [],
-        // Headless mode soft-denies anything that would normally prompt (shell commands
-        // default to "Ask"), so a batch run without this flag stalls out on its first
-        // terminal tool call instead of failing loudly.
-        // https://antigravity.google/docs/cli/headless
-        batchModeArgs: ['--dangerously-skip-permissions'],
+        batchModeArgs: [],
+        standardArgs: ['--mode', 'auto', '--sandbox'],
+        fullAccessArgs: ['--dangerously-skip-permissions'],
+        additionalDirArgs: (dirs) => (0, additionalDirectories_1.repeatDirFlag)('--add-dir', (0, additionalDirectories_1.dirsWithWriteAccess)(dirs)),
         jsonOutputArgs: ['--output-format', 'stream-json'],
         // `agy -p "..." --conversation <id>` resumes a specific conversation. The id
         // comes back as `conversation_id` on every stream-json event.

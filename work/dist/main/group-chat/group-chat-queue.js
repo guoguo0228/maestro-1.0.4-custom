@@ -15,7 +15,7 @@
  * the file, broadcasting, and calling the send.
  *
  * The invariant the whole thing exists to hold: a message the user typed is
- * delivered, or it is still in the queue with the chat paused and the user told
+ * delivered, or it is still in the queue with its failure reason and the user told
  * why. There is no path that drops one silently.
  */
 var __importDefault = (this && this.__importDefault) || function (mod) {
@@ -35,6 +35,23 @@ exports.pauseQueueFor = pauseQueueFor;
 exports.scheduleDrain = scheduleDrain;
 exports.onModeratorStateChanged = onModeratorStateChanged;
 exports.submitMessage = submitMessage;
+exports.resolveGroupChatMode = resolveGroupChatMode;
+
+function resolveGroupChatMode(readOnly, permissionMode) {
+    // Older sendToModerator callers pass a boolean in the fourth slot.
+    if (permissionMode === undefined) {
+        if (typeof readOnly !== 'string') return readOnly ? 'readonly' : 'standard';
+        permissionMode = readOnly;
+    }
+    if (permissionMode === 'standard' || permissionMode === 'full') return permissionMode;
+    return 'readonly';
+}
+
+function normalizeQueueItem(item) {
+    if (typeof item?.id !== 'string' || !item.id.length) throw new Error('Group message requires an ID');
+    const permissionMode = resolveGroupChatMode(item.readOnlyMode, item.permissionMode);
+    return { ...item, permissionMode, readOnlyMode: permissionMode === 'readonly' };
+}
 const fs_1 = require("fs");
 const promises_1 = require("fs/promises");
 const path_1 = __importDefault(require("path"));
@@ -74,9 +91,7 @@ function queueFilePath(groupChatId) {
  * warning. That is the same silent loss this feature was built to end, so the
  * bytes are preserved under `.corrupt-<timestamp>` and the failure is reported.
  *
- * A restored queue always comes back PAUSED. Launching the app must not spawn a
- * moderator just to flush messages from a previous session, and a queue whose
- * file was damaged is exactly the one a human should look at before it sends.
+ * A restored queue honors an explicit room pause and preserves uncertain deliveries.
  */
 async function loadQueue(groupChatId) {
     const cached = cache.get(groupChatId);
@@ -110,21 +125,16 @@ async function loadQueue(groupChatId) {
             error: err instanceof Error ? err.message : String(err),
         });
         logger_1.logger.warn(`Queue file unreadable, moved to ${quarantine}`, LOG_CONTEXT, { groupChatId });
-        state = (0, groupChatQueueModel_1.pauseQueue)((0, groupChatQueueModel_1.emptyQueueState)());
+        state = (0, groupChatQueueModel_1.pauseQueue)((0, groupChatQueueModel_1.emptyQueueState)(), 'corrupt');
         cache.set(groupChatId, state);
         return state;
     }
-    // Nothing is being sent after a restart, so a `sending` mark left in the file
-    // is a lie that outlives the process that set it. Left in place it would make
-    // the item permanently un-removable and un-reorderable (both refuse an
-    // in-flight item), and the only escape would be Resume, which sends it again.
-    const cleaned = {
-        ...state,
-        items: state.items.map(({ sending: _sending, ...item }) => item),
-    };
-    // A queue that survived a restart holds until the user asks for it (R5).
-    const restored = cleaned.items.length > 0 ? (0, groupChatQueueModel_1.pauseQueue)(cleaned) : cleaned;
+    // A process may have received a persisted in-flight message just before a crash.
+    // Keep that item visible without dispatching it a second time.
+    const restored = { ...state, items: state.items.map(({ sending, ...item }) => normalizeQueueItem(sending
+        ? { ...item, failed: true, deliveryUncertain: true, failureReason: '上次退出时正在派发，结果未确认。请核对群聊记录。' } : item)) };
     cache.set(groupChatId, restored);
+    if (!restored.paused && restored.items.some(item => !item.failed)) scheduleDrain(groupChatId);
     return restored;
 }
 let deps = null;
@@ -201,46 +211,52 @@ async function mutate(groupChatId, change) {
         // queue or not, for as long as the app is open.
         if (updated === current)
             return { state: current, changed: false };
-        cache.set(groupChatId, updated);
         // The chat folder normally exists, but the queue must not be the thing that
         // makes an unrelated action fail: `stopAll` pauses the queue, so a missing
         // directory here would turn Stop All into an error the user cannot act on.
         await (0, promises_1.mkdir)(path_1.default.dirname(queueFilePath(groupChatId)), { recursive: true });
         await (0, atomic_json_store_1.atomicWriteJson)(queueFilePath(groupChatId), updated);
+        cache.set(groupChatId, updated);
         return { state: updated, changed: true };
     });
     if (result.changed)
-        deps?.broadcast(groupChatId, result.state);
+        deps?.broadcast(groupChatId, visibleQueue(result.state));
     return result;
 }
+function visibleQueue(state) {
+    // Delivery receipts are local to the owner. Broadcast only the pending messages.
+    const { deliveredIds, ...queue } = state;
+    return queue;
+}
 async function getQueue(groupChatId) {
-    return writeQueue.enqueue(groupChatId, () => loadQueue(groupChatId));
+    return visibleQueue(await writeQueue.enqueue(groupChatId, () => loadQueue(groupChatId)));
 }
 async function addToQueue(groupChatId, item) {
-    const { state } = await mutate(groupChatId, (current) => (0, groupChatQueueModel_1.enqueueMessage)(current, item));
+    const queued = normalizeQueueItem(item);
+    const { state } = await mutate(groupChatId, (current) => (0, groupChatQueueModel_1.enqueueMessage)(current, queued));
     scheduleDrain(groupChatId);
-    return state;
+    return visibleQueue(state);
 }
 async function removeFromQueue(groupChatId, itemId) {
     const { state, changed } = await mutate(groupChatId, (current) => (0, groupChatQueueModel_1.removeItem)(current, itemId));
     // Only a present-but-sending item counts as refused. An id that is simply
     // gone changed nothing either, but there is nothing to tell the user.
     const refused = !changed && state.items.some((entry) => entry.id === itemId);
-    return { state, refused };
+    return { state: visibleQueue(state), refused };
 }
 async function reorderQueue(groupChatId, itemId, toIndex) {
     const { state, changed } = await mutate(groupChatId, (current) => (0, groupChatQueueModel_1.reorderItem)(current, itemId, toIndex));
     const refused = !changed && state.items.some((entry) => entry.id === itemId);
-    return { state, refused };
+    return { state: visibleQueue(state), refused };
 }
-async function resumeQueueFor(groupChatId) {
-    const { state } = await mutate(groupChatId, groupChatQueueModel_1.resumeQueue);
+async function resumeQueueFor(groupChatId, itemId) {
+    const { state } = await mutate(groupChatId, current => groupChatQueueModel_1.resumeQueue(current, itemId));
     scheduleDrain(groupChatId);
-    return state;
+    return visibleQueue(state);
 }
 /** Hold a chat's queue. Called by Stop All (D8). */
 async function pauseQueueFor(groupChatId) {
-    return (await mutate(groupChatId, groupChatQueueModel_1.pauseQueue)).state;
+    return visibleQueue((await mutate(groupChatId, groupChatQueueModel_1.pauseQueue)).state);
 }
 /**
  * Consider sending the head item, on a later tick.
@@ -252,7 +268,9 @@ async function pauseQueueFor(groupChatId) {
 function scheduleDrain(groupChatId) {
     const timer = setTimeout(() => {
         pendingTimers.delete(timer);
-        const run = drain(groupChatId).finally(() => {
+        const run = drain(groupChatId).catch(error => {
+            logger_1.logger.error('Queue persistence failed', LOG_CONTEXT, { groupChatId, error });
+        }).finally(() => {
             runningDrains.delete(run);
         });
         runningDrains.add(run);
@@ -263,13 +281,7 @@ function scheduleDrain(groupChatId) {
 /**
  * Send the head item if the queue is allowed to move.
  *
- * KNOWN LIMIT, deliberately not fixed: if main dies after the moderator has
- * accepted an item but before `completeHead` is persisted, that item is still on
- * disk and a later resume sends it a second time. It cannot happen on its own,
- * because a queue restored from disk comes back paused and only a human resume
- * or a new message releases it. Closing it properly needs a two-phase record of
- * "handed over" separate from "completed", which is more machinery than the
- * failure warrants today.
+ * Persist the claim before dispatch so interruption and duplicate submissions are distinguishable.
  */
 async function drain(groupChatId) {
     // Claim the latch in the SAME synchronous step as the test. Checking here and
@@ -317,7 +329,7 @@ async function drainClaimed(groupChatId, active) {
     const { state } = await mutate(groupChatId, (current) => {
         if (!(0, groupChatQueueModel_1.canDrain)(current, active.isIdle(groupChatId)))
             return current;
-        claimedId = current.items[0].id;
+        claimedId = current.items.find(item => !item.failed && !item.sending).id;
         return (0, groupChatQueueModel_1.markSending)(current, claimedId);
     });
     if (claimedId === null)
@@ -338,35 +350,23 @@ async function drainClaimed(groupChatId, active) {
         return false;
     }
     try {
-        await active.send(groupChatId, head.text, head.images, head.readOnlyMode);
-        const { state: after } = await mutate(groupChatId, (current) => (0, groupChatQueueModel_1.completeItem)(current, sendingId));
-        if (after.items.some((item) => item.id === sendingId)) {
-            logger_1.logger.warn(`Delivered item was still present after completion`, LOG_CONTEXT, {
-                groupChatId,
-                itemId: sendingId,
-            });
-        }
+        await active.send(groupChatId, head.text, head.images, head.readOnlyMode, head.permissionMode, head.id);
     }
     catch (err) {
-        // The drainer runs outside `withIpcErrorLogging`, so it owns this. Keep
-        // the item, mark it, pause, and say so in the room. Never retry by itself:
-        // a cause that does not clear (the Encore Feature off, a missing binary)
-        // would otherwise re-fire on every idle for as long as the app runs.
         const reason = err instanceof Error ? err.message : String(err);
-        logger_1.logger.error(`Queued message failed to send`, LOG_CONTEXT, { groupChatId, error: reason });
-        const { state: after } = await mutate(groupChatId, (current) => (0, groupChatQueueModel_1.failItem)(current, sendingId, reason));
-        if (!after.items.some((item) => item.id === sendingId)) {
-            // The item was removed while the send was failing. Nothing to mark, but
-            // the pause still stands so the cause gets looked at.
-            logger_1.logger.warn(`Failed item was no longer queued`, LOG_CONTEXT, {
-                groupChatId,
-                itemId: sendingId,
-            });
-        }
-        await active
-            .postSystemMessage(groupChatId, `⚠️ A queued message could not be sent, so the queue is paused. Resume it to try again. (${reason})`)
-            .catch(() => { });
+        const roomUnavailable = err?.code === 'GROUP_CHAT_UNAVAILABLE';
+        logger_1.logger.error('Queued message failed to send', LOG_CONTEXT, { groupChatId, itemId: sendingId, error: reason });
+        await mutate(groupChatId, current => {
+            const failed = groupChatQueueModel_1.failItem(current, sendingId, reason);
+            return roomUnavailable ? groupChatQueueModel_1.pauseQueue(failed, 'unavailable') : failed;
+        });
+        const detail = roomUnavailable ? '房间暂不可用，队列已暂停。' : '其余消息将继续。';
+        await active.postSystemMessage(groupChatId, '该条消息未发送：' + reason + '。' + detail).catch(() => {});
+        return true;
     }
+    // A persistence failure after a successful spawn is not a failed send. Keep the
+    // in-flight marker, so a restart cannot silently start the same process twice.
+    await mutate(groupChatId, current => groupChatQueueModel_1.completeItem(current, sendingId));
     return true;
 }
 /**
@@ -391,44 +391,10 @@ function onModeratorStateChanged(groupChatId, isIdle) {
  * Returns the queue as it now stands so the caller can render it immediately.
  */
 async function submitMessage(groupChatId, item) {
-    // Captured once, so a handler swap mid-send cannot route the failure path
-    // through a different set of dependencies than the send used.
-    const active = deps;
-    if (!active)
-        throw new Error('Group chat queue is not installed');
-    const current = await getQueue(groupChatId);
-    // Claim the latch in the SAME synchronous step as the test, for the reason
-    // given on `drain`: an await between them lets a drain and a submit both
-    // decide they are the only sender.
-    if ((0, groupChatQueueModel_1.mustQueue)(current, active.isIdle(groupChatId)) || inFlight.has(groupChatId)) {
-        return addToQueue(groupChatId, item);
-    }
-    inFlight.add(groupChatId);
-    try {
-        await active.send(groupChatId, item.text, item.images, item.readOnlyMode);
-        return current;
-    }
-    catch (err) {
-        // A direct send that fails is queued rather than lost, with the same
-        // marking and pause the drainer uses, so the user can retry it.
-        const reason = err instanceof Error ? err.message : String(err);
-        logger_1.logger.error(`Direct send failed, keeping the message`, LOG_CONTEXT, {
-            groupChatId,
-            error: reason,
-        });
-        // F15: to the FRONT. This message was handed over before anything that was
-        // queued while it ran, so appending it would reorder what the user sent.
-        const { state: saved } = await mutate(groupChatId, (state) => (0, groupChatQueueModel_1.requeueFailedAtFront)(state, item, reason));
-        await active
-            .postSystemMessage(groupChatId, `⚠️ Your message could not be sent, so it is queued and the queue is paused. Resume it to try again. (${reason})`)
-            .catch(() => { });
-        return saved;
-    }
-    finally {
-        inFlight.delete(groupChatId);
-        // R6: anything queued WHILE this send was running has no idle event left
-        // to wake it - that event may already have fired and been ignored because
-        // the latch was held. Look again now. `canDrain` still decides.
-        scheduleDrain(groupChatId);
-    }
+    if (!deps) throw new Error('Group chat queue is not installed');
+    if (item.retry === true) return resumeQueueFor(groupChatId, item.id);
+    const queued = normalizeQueueItem(item);
+    await mutate(groupChatId, current => groupChatQueueModel_1.enqueueMessage(current, queued));
+    await drain(groupChatId);
+    return getQueue(groupChatId);
 }

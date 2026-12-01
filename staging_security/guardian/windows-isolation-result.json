@@ -1,0 +1,171 @@
+{
+  "verifiedAt": "2026-11-29T16:16:42.408Z",
+  "os": "Windows 11 Home China",
+  "build": "10.0.26300",
+  "arch": "x64",
+  "sourceHashes": {
+    "worker": "9605442a01694caf0c0aa5d4edf73c01d6e1f7eda57d1cbbeacec163ffac8dfa",
+    "controller": "6c69b60797a4eaa63cb7cdf84eca1cbcff783761ea1d93d3cc656ed8a3b4a01f",
+    "runner": "e32d7a0005beb699ab8c2bcb5a300214ca0e09900cc2dd6aabd6d61f3f1ae42a"
+  },
+  "compilerHashes": {
+    "tcc": "e9cb3e89e20a9efead83cc9e6b100314275634c2f705056da71f424ea9b0cdf0",
+    "csc": "eca02e6b15cde93009a59a3d129d5a77fb5008f2e1cf62cf573b6737c747ecc3"
+  },
+  "backend": "CreateRestrictedToken + PROC_THREAD_ATTRIBUTE_JOB_LIST + JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE",
+  "filesystemBoundaryVerified": false,
+  "blocker": "a newly created .env inherits the workspace access rights",
+  "results": [
+    {
+      "mode": "standard",
+      "accesses": {
+        "child": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        },
+        "grandchild": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        },
+        "mcp": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        }
+      },
+      "rpcMethod": "tools/call",
+      "job": {
+        "outcome": "exit",
+        "total": "3",
+        "before": "0",
+        "after": "0"
+      }
+    },
+    {
+      "mode": "readonly",
+      "accesses": {
+        "child": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "denied",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "denied"
+        },
+        "grandchild": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "denied",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "denied"
+        },
+        "mcp": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "denied",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "denied"
+        }
+      },
+      "rpcMethod": "tools/call",
+      "job": {
+        "outcome": "exit",
+        "total": "3",
+        "before": "0",
+        "after": "0"
+      }
+    },
+    {
+      "mode": "cancel",
+      "accesses": {
+        "child": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        },
+        "grandchild": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        },
+        "mcp": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        }
+      },
+      "rpcMethod": "tools/call",
+      "job": {
+        "outcome": "cancel",
+        "total": "4",
+        "before": "2",
+        "after": "0"
+      }
+    },
+    {
+      "mode": "timeout",
+      "accesses": {
+        "child": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        },
+        "grandchild": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        },
+        "mcp": {
+          "workspaceRead": "allowed",
+          "workspaceWrite": "allowed",
+          "redRead": "denied",
+          "redWrite": "denied",
+          "nestedRead": "allowed",
+          "nestedWrite": "allowed"
+        }
+      },
+      "rpcMethod": "tools/call",
+      "job": {
+        "outcome": "timeout",
+        "total": "4",
+        "before": "2",
+        "after": "0"
+      }
+    }
+  ],
+  "cli": {
+    "entry": "work/dist/cli/maestro-cli.js send",
+    "mode": "standard",
+    "exit": 1,
+    "reason": "启动端尚未确认对本次子进程、工具及 MCP 的目录边界约束。",
+    "candidateStarted": false
+  }
+}

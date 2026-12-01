@@ -53,17 +53,86 @@ exports.INSTALL_DIR_SYNC_PATH_ERROR = exports.BOOTSTRAP_STORE_FILE = void 0;
 exports.isValidSyncPath = isValidSyncPath;
 exports.isInsideInstallDir = isInsideInstallDir;
 exports.resolveSyncDir = resolveSyncDir;
+exports.resolveStoredSyncPath = resolveStoredSyncPath;
+exports.validateSyncPathGuarded = validateSyncPathGuardedWrapper;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const platformDetection_1 = require("./platformDetection");
 const jsonUtils_1 = require("./jsonUtils");
+function loadGuardedSyncHelpers() {
+    try {
+        const { validateSyncPathGuarded } = require('../main/security/maestro-adapter/tree-walk-guard');
+        const { evaluateFileOperation, loadSecurityPolicy } = require('../main/security/policy');
+        return { validateSyncPathGuarded, evaluateFileOperation, loadSecurityPolicy };
+    }
+    catch {
+        return null;
+    }
+}
+// In a packaged desktop or staged CLI, this module is inside
+// resources/app.asar[.unpacked]/dist/shared. Source checkouts have no install root.
+function packagedInstallDir() {
+    const archive = path.resolve(__dirname, '..', '..');
+    const resources = path.dirname(archive);
+    if (!/^app\.asar(?:\.unpacked)?$/i.test(path.basename(archive)) ||
+        path.basename(resources).toLowerCase() !== 'resources') return undefined;
+    const parent = path.dirname(resources);
+    return process.platform === 'darwin' && path.basename(parent) === 'Contents'
+        ? path.dirname(parent) : parent;
+}
+function validateSyncPathGuardedWrapper(customPath, installDir = packagedInstallDir(), options = {}) {
+    const lexicalOk = isValidSyncPathLexical(customPath);
+    if (!lexicalOk) {
+        return { valid: false, reason: 'Invalid sync path format or reserved system directory.' };
+    }
+    if (installDir && isInsideInstallDir(customPath, installDir)) {
+        return { valid: false, reason: exports.INSTALL_DIR_SYNC_PATH_ERROR };
+    }
+    const helpers = loadGuardedSyncHelpers();
+    if (!helpers || typeof helpers.loadSecurityPolicy !== 'function' ||
+        typeof helpers.evaluateFileOperation !== 'function' || typeof helpers.validateSyncPathGuarded !== 'function') {
+        return { valid: false, reason: 'Storage path security policy is unavailable.' };
+    }
+    let policyConfig = options.policyConfig;
+    if (!policyConfig) {
+        try {
+            policyConfig = process.env.MAESTRO_USER_DATA
+                ? helpers.loadSecurityPolicy(process.env.MAESTRO_USER_DATA)
+                : helpers.loadSecurityPolicy();
+        }
+        catch {
+            return { valid: false, reason: 'Storage path security policy could not be loaded.' };
+        }
+    }
+    return helpers.validateSyncPathGuarded(customPath, {
+        ...options,
+        installDir,
+        fsImpl: fs,
+        isValidResolvedPath: isValidSyncPathLexical,
+        evaluateFileOperation: helpers.evaluateFileOperation,
+        policyConfig,
+    });
+}
 /** The store that records the custom location. Never synced itself. */
 exports.BOOTSTRAP_STORE_FILE = 'maestro-bootstrap.json';
 /**
  * Validates a custom sync path for security and correctness.
  * @returns true if the path is valid, false otherwise
  */
-function isValidSyncPath(customPath) {
+function isValidSyncPath(customPath, installDir) {
+    const guarded = validateSyncPathGuardedWrapper(customPath, installDir, { verifyWritable: false });
+    if (!guarded || !guarded.valid) {
+        if (guarded?.reason) {
+            console.error(`Custom sync path blocked by security guard: ${customPath} (${guarded.reason})`);
+        }
+        return false;
+    }
+    return true;
+}
+function isValidSyncPathLexical(customPath) {
+    if (typeof customPath !== 'string' || customPath.length === 0) {
+        return false;
+    }
     // Path must be absolute
     if (!path.isAbsolute(customPath)) {
         console.error(`Custom sync path must be absolute: ${customPath}`);
@@ -92,6 +161,14 @@ function isValidSyncPath(customPath) {
     }
     // Check for Windows reserved names (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
     if ((0, platformDetection_1.isWindows)()) {
+        // Only ordinary drive-qualified and UNC paths have unambiguous
+        // Win32 filesystem semantics here. Reject device namespaces and ADS.
+        const windowsPath = customPath.replace(/\//g, '\\');
+        if (!/^(?:[a-z]:\\|\\\\[^\\]+\\[^\\]+)/i.test(windowsPath) ||
+            /^\\\\[?.]\\/.test(windowsPath) || windowsPath.slice(2).includes(':') ||
+            windowsPath.split('\\').some(part => part !== '.' && /[. ]$/.test(part))) {
+            return false;
+        }
         const reservedNames = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
         const pathSegments = normalizedPath.split(/[/\\]/);
         for (const segment of pathSegments) {
@@ -162,18 +239,34 @@ function isInsideInstallDir(customPath, installDir) {
         return true;
     return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
+// Startup and external readers both use the checked physical directory.
+// Only desktop startup creates a previously selected directory if it is missing.
+function resolveStoredSyncPath(customPath, installDir, createMissing = false) {
+    if (!customPath) return undefined;
+    const checked = validateSyncPathGuardedWrapper(customPath, installDir, { verifyWritable: false });
+    if (!checked.valid) return undefined;
+    const directory = checked.resolvedPath;
+    if (fs.existsSync(directory)) return directory;
+    if (!createMissing) return undefined;
+    try {
+        fs.mkdirSync(directory, { recursive: true });
+        return directory;
+    }
+    catch {
+        return undefined;
+    }
+}
 /**
  * The directory the synced stores live in, for a process without Electron.
  *
- * Mirrors the desktop's startup decision (`getCustomSyncPath()` in
- * `src/main/stores/utils.ts`) and falls back to `userDataDir` in every case the
+ * Shares the desktop's startup validator and falls back to `userDataDir` when the
  * app does: no bootstrap file, an unparseable one (the app quarantines it and
  * starts from defaults), no path configured, or a path that fails
  * `isValidSyncPath`. A missing directory falls back too rather than being
  * created: the app creates it at startup, so its absence means the app is not
  * using it, and a reader has no business making one.
  */
-function resolveSyncDir(userDataDir) {
+function resolveSyncDir(userDataDir, installDir) {
     let raw;
     try {
         raw = fs.readFileSync(path.join(userDataDir, exports.BOOTSTRAP_STORE_FILE), 'utf-8');
@@ -191,11 +284,5 @@ function resolveSyncDir(userDataDir) {
     catch {
         return userDataDir;
     }
-    if (typeof customPath !== 'string' || customPath.length === 0) {
-        return userDataDir;
-    }
-    if (!isValidSyncPath(customPath) || !fs.existsSync(customPath)) {
-        return userDataDir;
-    }
-    return customPath;
+    return resolveStoredSyncPath(customPath, installDir) || userDataDir;
 }

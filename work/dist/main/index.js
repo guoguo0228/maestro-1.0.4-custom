@@ -91,6 +91,7 @@ const consent_minter_1 = require("./plugins/consent-minter");
 const consent_window_1 = require("./plugins/consent-window");
 const cue_telemetry_1 = require("./cue/cue-telemetry");
 const cue_executor_1 = require("./cue/cue-executor");
+const { unacceptedProviderDenial } = require("./security/local-managed-launch");
 const cue_shell_executor_1 = require("./cue/cue-shell-executor");
 const cue_cli_executor_1 = require("./cue/cue-cli-executor");
 const cue_notify_executor_1 = require("./cue/cue-notify-executor");
@@ -1186,7 +1187,8 @@ electron_1.app
                 projectRoot: s.projectRoot || s.cwd || s.fullPath || os_1.default.homedir(),
             }));
         },
-        onCueRun: async ({ runId, sessionId, prompt, subscriptionName, event, timeoutMs, action, command, notify, turnSettings, }) => {
+        onCueRun: async ({ runId, sessionId, prompt, subscriptionName, event, timeoutMs, action, command, notify, turnSettings,
+            reconfirmation, requireHostIsolation, protectionLevel, filesystemBoundary, protectionContext }) => {
             const storedSessions = sessionsStore.get('sessions', []);
             const storedSession = storedSessions.find((s) => s.id === sessionId);
             if (!storedSession) {
@@ -1347,6 +1349,8 @@ electron_1.app
                 // see the note on the notify path above.
                 return cmdResult;
             }
+            const refusal = unacceptedProviderDenial(storedSession.toolType, storedSession.sessionSshRemoteConfig?.enabled);
+            if (refusal) throw new Error(refusal);
             const agentConfigValues = getAgentConfigForAgent(storedSession.toolType);
             // Resolve the agent's binary the way a tab spawn does: the agent's
             // own custom path, then the provider's, then the detector's. Without
@@ -1377,6 +1381,7 @@ electron_1.app
                     logger_1.logger.cue(line, 'Cue');
             }
             const result = await (0, cue_executor_1.executeCuePrompt)({
+                reconfirmation, requireHostIsolation, protectionLevel, filesystemBoundary, protectionContext,
                 runId,
                 session: {
                     id: storedSession.id,

@@ -218,7 +218,7 @@ function trackCueProcess(runId, entry) {
 function runProcess(runId, spec, options) {
     const { toolType, timeoutMs, sshRemoteEnabled, sshStdinScript, stdinPrompt, onLog, onActivity } = options;
     return new Promise((resolve) => {
-        let child;
+        let child, watchdogStop;
         // Only attach a writable stdin pipe when the SSH wrapper actually
         // needs to write a script or prompt down it. In local mode the prompt
         // is already passed as a CLI argument, and leaving stdin as an open
@@ -238,7 +238,7 @@ function runProcess(runId, spec, options) {
             // node-pty internally, so plain pipe stdio here is sufficient; no
             // caller-side TTY is needed. The prompt rides as a CLI positional, so
             // 'ignore' stdin is fine even in interactive mode.
-            child = (0, child_process_1.spawn)(spec.command, spec.args, {
+            child = spec.startOwned ? spec.startOwned([stdinMode, 'pipe', 'pipe'], reason => { watchdogStop = reason; }) : (0, child_process_1.spawn)(spec.command, spec.args, {
                 cwd: spec.cwd,
                 env: spec.env,
                 // cmd.exe for a Windows `.cmd` / `.bat` shim, which Node will not start
@@ -305,7 +305,7 @@ function runProcess(runId, spec, options) {
         });
         // Handle process exit
         child.on('close', (code) => {
-            const status = code === 0 ? 'completed' : 'failed';
+            const status = watchdogStop === 'timedOut' ? 'timeout' : code === 0 && !watchdogStop ? 'completed' : 'failed';
             finish(status, code);
         });
         // Handle spawn errors (async - e.g. ENOENT after spawn returns)

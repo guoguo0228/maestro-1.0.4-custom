@@ -13,7 +13,9 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.setupIpcHandlers = setupIpcHandlers;
+const electron_1 = require("electron");
 const handlers_1 = require("../handlers");
+const { getSecurityRuntime } = require("../../security/runtime");
 const stats_1 = require("../../stats");
 const window_state_persistence_1 = require("../../window-state-persistence");
 const coworking_server_paths_1 = require("../../coworking/coworking-server-paths");
@@ -31,6 +33,15 @@ const history_1 = require("../../../shared/history");
 const group_chat_router_1 = require("../../group-chat/group-chat-router");
 const session_mention_mapper_1 = require("./session-mention-mapper");
 function setupIpcHandlers(deps) {
+    const securityRuntime = getSecurityRuntime({
+        getMainWindow: deps.getMainWindow,
+        getProcessManager: deps.getProcessManager,
+        getAgentDetector: deps.getAgentDetector,
+        getSettingsStore: () => deps.settingsStore,
+        getAgentConfigsStore: () => deps.agentConfigsStore,
+        getSessionsStore: () => deps.sessionsStore,
+    });
+    securityRuntime.securityIpcHandlers.register(electron_1.ipcMain);
     // Settings, sessions, and groups persistence - extracted to src/main/ipc/handlers/persistence.ts
     // Web/Live handlers - extracted to src/main/ipc/handlers/web.ts
     (0, handlers_1.registerWebHandlers)({
@@ -359,8 +370,11 @@ function setupIpcHandlers(deps) {
     (0, group_chat_router_1.setGetCustomShellPathCallback)(getCustomShellPathFn);
     // Setup logger event forwarding to renderer
     (0, handlers_1.setupLoggerEventForwarding)(deps.getMainWindow);
-    // Register filesystem handlers (extracted to handlers/filesystem.ts)
-    (0, handlers_1.registerFilesystemHandlers)();
+    // Register filesystem handlers (wrapped with Maestro FS security guard)
+    (0, handlers_1.registerFilesystemHandlers)({
+        ipcMain: securityRuntime.fsGuard.wrapIpcMain(electron_1.ipcMain),
+        securityRuntime,
+    });
     // Parquet preview handlers. Registered HERE, not only in registerAllHandlers()
     // - that function is dead code, so a registration that lives solely there
     // never runs and every Parquet preview fails with no handler.

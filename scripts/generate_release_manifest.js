@@ -7,6 +7,11 @@ const crypto = require('crypto');
 const BASE_DIR = path.resolve(__dirname, '..');
 const DEFAULT_RELEASE_DIR = path.join(BASE_DIR, 'release');
 const BASELINE_ASAR_SHA256 = '36dec3014a1af0009a7bd869c0ca30528b0b75a8d2d72407cc4f2aa8c5e91864';
+const EXCLUDED_EXTERNAL_ROOT_NAMES = new Set([
+  'solidworks-mcp',
+  'maestro-external-backup',
+  'maestro-custom-manifest.json',
+]);
 
 function parseArgs(argv) {
   const args = {
@@ -14,6 +19,7 @@ function parseArgs(argv) {
     output: null,
     requireAppAsar: false,
     requireSolidworksMcp: false,
+    requireExternalResources: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
@@ -21,6 +27,7 @@ function parseArgs(argv) {
     else if (k === '--output' && argv[i + 1]) args.output = argv[++i];
     else if (k === '--require-app-asar') args.requireAppAsar = true;
     else if (k === '--require-solidworks-mcp') args.requireSolidworksMcp = true;
+    else if (k === '--require-external-resources') args.requireExternalResources = true;
     else throw new Error(`Unknown argument: ${k}`);
   }
   if (!args.output) args.output = path.join(args.releaseDir, 'manifest.json');
@@ -45,15 +52,18 @@ function sha256File(filePath) {
   return hash.digest('hex');
 }
 
-function walkFiles(rootDir) {
+function walkFiles(rootDir, { skipTopLevel = null } = {}) {
   const files = [];
-  function walk(dirPath) {
+  function walk(dirPath, isRoot = false) {
     const entries = fs.readdirSync(dirPath, { withFileTypes: true })
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const ent of entries) {
+      if (isRoot && skipTopLevel && skipTopLevel.has(ent.name)) continue;
+      if (ent.name.endsWith('.tmp') || ent.name.endsWith('.bak')) continue;
       const fp = path.join(dirPath, ent.name);
-      if (ent.isDirectory()) walk(fp);
-      else if (ent.isFile()) {
+      if (ent.isDirectory()) {
+        walk(fp, false);
+      } else if (ent.isFile()) {
         const rel = path.relative(rootDir, fp).replace(/\\/g, '/');
         files.push({
           path: rel,
@@ -63,28 +73,38 @@ function walkFiles(rootDir) {
       }
     }
   }
-  walk(rootDir);
+  walk(rootDir, true);
   return files;
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
-  const appAsarPath = path.join(args.releaseDir, 'app.asar');
-  const swMcpDir = path.join(args.releaseDir, 'resources', 'solidworks-mcp');
+function generateReleaseManifest(options = {}) {
+  const releaseDir = options.releaseDir || DEFAULT_RELEASE_DIR;
+  const output = options.output || path.join(releaseDir, 'manifest.json');
+  const resourcesRoot = path.join(releaseDir, 'resources');
+  const appAsarPath = path.join(releaseDir, 'app.asar');
+  const swMcpDir = path.join(resourcesRoot, 'solidworks-mcp');
 
   const hasAppAsar = fs.existsSync(appAsarPath);
   const hasSwMcp = fs.existsSync(swMcpDir);
 
-  if (args.requireAppAsar && !hasAppAsar) {
+  if (options.requireAppAsar && !hasAppAsar) {
     throw new Error(`Missing release app.asar: ${appAsarPath}`);
   }
-  if (args.requireSolidworksMcp && !hasSwMcp) {
+  if (options.requireSolidworksMcp && !hasSwMcp) {
     throw new Error(`Missing release resources/solidworks-mcp: ${swMcpDir}`);
   }
 
   const swFiles = hasSwMcp ? walkFiles(swMcpDir) : [];
+  const externalFiles = fs.existsSync(resourcesRoot)
+    ? walkFiles(resourcesRoot, { skipTopLevel: EXCLUDED_EXTERNAL_ROOT_NAMES })
+    : [];
+
+  if (options.requireExternalResources && externalFiles.length === 0) {
+    throw new Error(`Missing external resources under: ${resourcesRoot}`);
+  }
+
   const manifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: new Date().toISOString(),
     maestro: {
       version: '1.0.4',
@@ -104,17 +124,45 @@ function main() {
         fileCount: swFiles.length,
         files: swFiles,
       },
+      externalResources: {
+        sourceRelativeDir: 'resources',
+        targetRelativeDir: 'resources',
+        present: externalFiles.length > 0,
+        fileCount: externalFiles.length,
+        files: externalFiles,
+      },
     },
   };
 
-  fs.mkdirSync(path.dirname(args.output), { recursive: true });
-  fs.writeFileSync(args.output, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  console.log(JSON.stringify({
-    manifestPath: args.output,
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  fs.writeFileSync(output, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  return {
+    manifestPath: output,
+    manifest,
     hasAppAsar,
     hasSolidworksMcp: hasSwMcp,
     solidworksMcpFileCount: swFiles.length,
+    externalResourceFileCount: externalFiles.length,
+  };
+}
+
+if (require.main === module) {
+  const args = parseArgs(process.argv.slice(2));
+  const summary = generateReleaseManifest(args);
+  console.log(JSON.stringify({
+    manifestPath: summary.manifestPath,
+    hasAppAsar: summary.hasAppAsar,
+    hasSolidworksMcp: summary.hasSolidworksMcp,
+    solidworksMcpFileCount: summary.solidworksMcpFileCount,
+    externalResourceFileCount: summary.externalResourceFileCount,
   }, null, 2));
 }
 
-main();
+module.exports = {
+  BASELINE_ASAR_SHA256,
+  EXCLUDED_EXTERNAL_ROOT_NAMES,
+  parseArgs,
+  sha256File,
+  walkFiles,
+  generateReleaseManifest,
+};

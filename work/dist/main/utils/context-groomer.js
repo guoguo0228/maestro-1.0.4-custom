@@ -29,6 +29,7 @@ const probeRemoteMaestroP_1 = require("../agents/probeRemoteMaestroP");
 const ssh_remote_resolver_1 = require("./ssh-remote-resolver");
 const claudeTokenMode_1 = require("../../shared/claudeTokenMode");
 const LOG_CONTEXT = '[ContextGroomer]';
+const { localManagedLaunchDenial } = require('../security/local-managed-launch');
 /**
  * A grooming run the agent itself reported as failed (an `agent-error` event).
  * Carries the error category the provider's parser already assigned, so a
@@ -87,6 +88,8 @@ function cancelAllGroomingSessions() {
  * @returns Promise resolving to the grooming result
  */
 async function groomContext(options, processManager, agentDetector) {
+    const refusal = localManagedLaunchDenial(options.agentType, options.sessionSshRemoteConfig?.enabled);
+    if (refusal) throw new Error(refusal);
     try {
         return await groomContextOnce(options, processManager, agentDetector);
     }

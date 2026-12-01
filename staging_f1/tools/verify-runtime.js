@@ -8,8 +8,7 @@
  *
  * Defaults:
  *   bundleDir = ../../release/resources/solidworks-mcp (relative to this file)
- *   pythonExe = %LOCALAPPDATA%\Maestro\solidworks-mcp-venv\Scripts\python.exe,
- *               else D:\Codex\tools\solidworks-mcp-venv\Scripts\python.exe
+ *   pythonExe = SOLIDWORKS_MCP_PYTHON or the Maestro-managed virtual environment.
  *
  * Checks:
  *   1. manifest.json matches manifest.sha256;
@@ -126,9 +125,8 @@ async function main() {
   );
   const localAppData = process.env.LOCALAPPDATA || '';
   const candidates = [
-    process.argv[3],
+    process.argv[3] || process.env.SOLIDWORKS_MCP_PYTHON,
     localAppData ? path.join(localAppData, 'Maestro', 'solidworks-mcp-venv', 'Scripts', 'python.exe') : null,
-    'D:\\Codex\\tools\\solidworks-mcp-venv\\Scripts\\python.exe',
   ].filter(Boolean);
   const pythonExe = candidates.find((candidate) => fs.existsSync(candidate));
 
