@@ -129,6 +129,22 @@ const THEME_FALLBACKS = {
     warning: '#ffb86c',
     error: '#ff5555',
   },
+  vibe: {
+    bgMain: '#1f1f26',
+    bgSidebar: '#1a1a20',
+    bgActivity: '#2b2735',
+    surfaceElevated: '#2b2735',
+    bgHover: '#3a3a46',
+    border: '#3a3a46',
+    textMain: '#f4f3f7',
+    textDim: '#a09dab',
+    accent: '#9146ff',
+    accentText: '#b07cff',
+    accentForeground: '#ffffff',
+    success: '#3ecf8e',
+    warning: '#f5b642',
+    error: '#ff5c6a',
+  },
 };
 
 const BLACK = { r: 0, g: 0, b: 0, a: 1 };
@@ -332,6 +348,29 @@ function buildThemePalette(rawColors = {}, mode = 'dark') {
   const warnCalloutText = ensureContrast(colors.warning, warnCalloutBg, 4.5);
   const warnCalloutBorder = ensureContrast(colors.warning, surface, 3.05);
 
+  const panelBg = roundedColor(flatten(colors.bgSidebar || colors.bgMain || fallback.bgSidebar, surface));
+  const panelText = ensureContrast(textMain, panelBg, 4.5);
+  const panelDim = ensureContrast(colors.textDim, panelBg, 4.5);
+  const panelOk = ensureContrast(colors.success, panelBg, 4.5);
+  const panelWarn = ensureContrast(colors.warning, panelBg, 4.5);
+  const panelBad = ensureContrast(colors.error, panelBg, 4.5);
+  const panelAccentText = ensureContrast(colors.accentText || colors.accent, panelBg, 4.5);
+  const panelAccentBorder = ensureContrast(accent, panelBg, 3.05);
+  const panelDivider = toCss(roundedColor(mixColors(panelBg, textMain, 0.11)));
+  const panelInputBorder = ensureContrast(mixColors(panelBg, textMain, 0.18), panelBg, 3);
+  const panelHoverBg = roundedColor(flatten(
+    colors.bgHover || mixColors(panelBg, textMain, 0.06),
+    panelBg,
+  ));
+  const panelHoverText = ensureContrast(textMain, panelHoverBg, 4.5);
+  const panelBtnBg = roundedColor(mixColors(panelBg, textMain, 0.05));
+  const panelBtnText = ensureContrast(textMain, panelBtnBg, 4.5);
+  const panelSegActiveBg = roundedColor(composite({ ...accent, a: mode === 'light' ? 0.14 : 0.22 }, panelBg));
+  const panelSegActiveText = ensureContrast(colors.accentText || colors.accent, panelSegActiveBg, 4.5);
+
+  // The white thumb and the sidebar both touch the track. Check both interfaces.
+  const trackColor = (base) => ensureContrast(ensureContrast(base, WHITE, 3.05), panelBg, 3.05);
+
   return {
     surface: toCss(surface),
     codeBg: toCss(codeBg),
@@ -365,6 +404,26 @@ function buildThemePalette(rawColors = {}, mode = 'dark') {
     warnCalloutBg: toCss(warnCalloutBg),
     warnCalloutText,
     warnCalloutBorder,
+    panelBg: toCss(panelBg),
+    panelText,
+    panelDim,
+    panelOk,
+    panelWarn,
+    panelBad,
+    panelAccentText,
+    panelAccentBorder,
+    panelDivider,
+    panelInputBorder,
+    panelHover: toCss(panelHoverBg),
+    panelHoverText,
+    panelBtnBg: toCss(panelBtnBg),
+    panelBtnText,
+    panelSegActiveBg: toCss(panelSegActiveBg),
+    panelSegActiveText,
+    panelSwitchOffBg: trackColor(flatten(colors.bgActivity, panelBg)),
+    panelSwitchOnBg: trackColor(accent),
+    panelHoverBad: ensureContrast(colors.error, panelHoverBg, 4.5),
+    panelHoverDim: ensureContrast(colors.textDim, panelHoverBg, 4.5),
     overlay: mode === 'light' ? 'rgba(15, 23, 42, 0.35)' : 'rgba(0, 0, 0, 0.6)',
     shadow: mode === 'light' ? '0 18px 60px rgba(15, 23, 42, 0.2)' : '0 18px 60px rgba(0, 0, 0, 0.55)',
   };
@@ -467,6 +526,54 @@ const STYLE_TEXT = `
 .msr-details-summary{cursor:pointer;font-size:.8125rem;font-weight:600;color:var(--msr-dim);user-select:none;list-style:none}
 .msr-details-summary:hover{color:var(--msr-text)}
 .msr-details[open] .msr-details-summary{margin-bottom:.75rem;color:var(--msr-text)}
+.msr-settings-host .msr-panel{padding:0;border:none;border-radius:0;background:transparent;box-shadow:none;color:var(--msr-panel-text,var(--msr-text));font-family:inherit;font-size:.8125rem;line-height:1.5}
+.msr-settings-host .msr-panel .msr-subtitle{margin:.25rem 0 0;font-size:.75rem;color:var(--msr-panel-dim,var(--msr-dim))}
+.msr-settings-host .msr-panel .msr-section{margin:0 0 1.25rem;padding:0;border-bottom:none}
+.msr-settings-host .msr-panel .msr-section:last-child{margin-bottom:0}
+.msr-settings-host .msr-panel .msr-section-title{margin:0 0 .25rem;font-size:.875rem;font-weight:600;color:var(--msr-panel-text,var(--msr-text))}
+.msr-settings-host .msr-panel .msr-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:.5rem 0 0}
+.msr-settings-host .msr-panel .msr-seg{display:inline-flex;align-items:center;gap:.5rem;padding:0;border:none;border-radius:0;background:transparent;flex-shrink:0}
+.msr-settings-host .msr-panel .msr-seg-btn{border:1px solid transparent;border-radius:6px;padding:.3125rem .75rem;font:inherit;font-size:.75rem;font-weight:550;cursor:pointer;background:transparent;color:var(--msr-panel-text,var(--msr-text));transition:background-color .15s ease,border-color .15s ease,color .15s ease}
+.msr-settings-host .msr-panel .msr-seg-btn:hover{background:var(--msr-panel-hover,var(--msr-hover));color:var(--msr-panel-hover-text,var(--msr-hover-text))}
+.msr-settings-host .msr-panel .msr-seg-btn[aria-pressed="true"]{background:var(--msr-panel-seg-active-bg,var(--msr-badge-bg));border-color:var(--msr-panel-accent-border,var(--msr-accent-border));color:var(--msr-panel-seg-active-text,var(--msr-panel-accent-text))}
+.msr-settings-host .msr-panel .msr-seg-btn:focus-visible,.msr-settings-host .msr-panel .msr-details-summary:focus-visible{outline:2px solid var(--msr-panel-accent-text,var(--msr-accent-text));outline-offset:2px}
+.msr-settings-host .msr-panel .msr-chip-list{list-style:none;margin:.5rem 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.msr-settings-host .msr-panel .msr-chip-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:.375rem .5rem;border-radius:6px;border:none;background:transparent;color:var(--msr-panel-text,var(--msr-text));font-size:.75rem;transition:background-color .15s ease}
+.msr-settings-host .msr-panel .msr-chip-item:hover{background:var(--msr-panel-hover,var(--msr-hover));color:var(--msr-panel-hover-text,var(--msr-hover-text))}
+.msr-settings-host .msr-panel .msr-chip-item-empty{color:var(--msr-panel-dim,var(--msr-dim))}
+.msr-settings-host .msr-panel .msr-chip-item-empty:hover{background:transparent;color:var(--msr-panel-dim,var(--msr-dim))}
+.msr-settings-host .msr-panel .msr-input,.msr-settings-host .msr-panel .msr-select{border-radius:6px;padding:.375rem .625rem;border:1px solid var(--msr-panel-input-border,var(--msr-border));background:transparent;color:var(--msr-panel-text,var(--msr-text));font:inherit;font-size:.8125rem}
+.msr-settings-host .msr-panel .msr-input{flex:1;min-width:0;width:auto}
+.msr-settings-host .msr-panel .msr-select{width:auto;min-width:120px}
+.msr-settings-host .msr-panel .msr-input:focus-visible,.msr-settings-host .msr-panel .msr-select:focus-visible{border-color:var(--msr-panel-accent-text,var(--msr-accent-text));outline:2px solid var(--msr-panel-accent-text,var(--msr-accent-text));outline-offset:1px}
+.msr-settings-host .msr-panel .msr-btn{border:none;border-radius:6px;padding:.375rem .6875rem;font:inherit;font-size:.75rem;font-weight:550;cursor:pointer;background:var(--msr-panel-btn-bg,transparent);color:var(--msr-panel-btn-text,var(--msr-panel-text));flex-shrink:0;transition:background-color .15s ease,color .15s ease}
+.msr-settings-host .msr-panel .msr-btn:hover{background:var(--msr-panel-hover,var(--msr-hover));color:var(--msr-panel-hover-text,var(--msr-hover-text))}
+.msr-settings-host .msr-panel .msr-btn:disabled{opacity:.45;cursor:default}
+.msr-settings-host .msr-panel .msr-btn:disabled:hover{background:var(--msr-panel-btn-bg,transparent);color:var(--msr-panel-btn-text,var(--msr-panel-text))}
+.msr-settings-host .msr-panel .msr-btn-ghost{background:transparent;border:none;color:var(--msr-panel-dim,var(--msr-dim));padding:.25rem .5rem}
+.msr-settings-host .msr-panel .msr-chip-item:hover .msr-btn-ghost,.msr-settings-host .msr-panel .msr-table tr:hover .msr-btn-ghost{color:var(--msr-panel-hover-dim)}
+.msr-settings-host .msr-panel .msr-btn-ghost:hover{background:var(--msr-panel-hover);color:var(--msr-panel-hover-text)}
+.msr-settings-host .msr-panel .msr-btn-primary{background:var(--msr-accent-bg);border:none;color:var(--msr-accent-fg)}
+.msr-settings-host .msr-panel .msr-btn-primary:hover{background:var(--msr-accent-hover);color:var(--msr-accent-hover-fg)}
+.msr-settings-host .msr-panel .msr-btn-danger{background:transparent;border:none;color:var(--msr-panel-bad,var(--msr-bad))}
+.msr-settings-host .msr-panel .msr-btn-danger:hover{background:var(--msr-panel-hover);color:var(--msr-panel-hover-bad)}
+.msr-settings-host .msr-panel .msr-switch{width:40px;height:20px;border:none;border-radius:9999px;background:var(--msr-panel-switch-off-bg,var(--msr-btn-bg));padding:0;transition:background-color .15s ease}
+.msr-settings-host .msr-panel .msr-switch[aria-checked="true"]{background:var(--msr-panel-switch-on-bg);border:none}
+.msr-settings-host .msr-panel .msr-switch-thumb{width:16px;height:16px;background:#ffffff;box-shadow:0 1px 2px rgba(0,0,0,.28);transform:translateX(2px)}
+.msr-settings-host .msr-panel .msr-switch[aria-checked="true"] .msr-switch-thumb{background:#ffffff;transform:translateX(22px)}
+.msr-settings-host .msr-panel .msr-callout{margin:.625rem 0 0;padding:.375rem 0 .375rem .75rem;border:none;border-left:2px solid var(--msr-panel-warn,var(--msr-warn));border-radius:0;background:transparent;color:var(--msr-panel-warn,var(--msr-warn));font-size:.75rem;line-height:1.5}
+.msr-settings-host .msr-panel .msr-callout[data-msr-config-error="true"],.msr-settings-host .msr-panel .msr-callout[data-msr-rule-status="true"]{border-left-color:var(--msr-panel-bad,var(--msr-bad));color:var(--msr-panel-bad,var(--msr-bad))}
+.msr-settings-host .msr-panel .msr-details{margin-top:1.5rem;padding:1rem 0 0;border:none;border-top:1px solid var(--msr-panel-divider,var(--msr-border));border-radius:0;background:transparent}
+.msr-settings-host .msr-panel .msr-details-summary{cursor:pointer;font-size:.8125rem;font-weight:600;color:var(--msr-panel-dim,var(--msr-dim));user-select:none;list-style:none}
+.msr-settings-host .msr-panel .msr-details-summary:hover,.msr-settings-host .msr-panel .msr-details[open] .msr-details-summary{color:var(--msr-panel-text,var(--msr-text))}
+.msr-settings-host .msr-panel .msr-details[open] .msr-details-summary{margin-bottom:1rem}
+.msr-settings-host .msr-panel .msr-table{margin-top:.5rem}
+.msr-settings-host .msr-panel .msr-table th{color:var(--msr-panel-dim,var(--msr-dim));border-bottom:1px solid var(--msr-panel-divider,var(--msr-border))}
+.msr-settings-host .msr-panel .msr-table td{color:var(--msr-panel-text,var(--msr-text));border-bottom:1px solid var(--msr-panel-divider,var(--msr-border))}
+.msr-settings-host .msr-panel .msr-table tbody tr:hover{background:var(--msr-panel-hover)}
+.msr-settings-host .msr-panel .msr-table tbody tr:hover td{color:var(--msr-panel-hover-text)}
+.msr-settings-host .msr-panel .msr-input::placeholder{color:var(--msr-panel-dim);opacity:1}
+.msr-settings-host .msr-panel .msr-select option{color:var(--msr-panel-text);background:var(--msr-panel-bg)}
 `;
 
 function el(doc, tag, opts = {}, children = []) {
@@ -1304,14 +1411,14 @@ function createSecurityReviewUi(deps = {}) {
           ? workZones.map((entry) => el(doc, 'li', { className: 'msr-chip-item' }, [
               el(doc, 'span', { text: entry }),
               el(doc, 'button', {
-                className: 'msr-btn',
+                className: 'msr-btn msr-btn-ghost',
                 type: 'button',
                 text: '移除',
                 attrs: { 'data-msr-action': 'remove-work-zone' },
                 onClick: () => saveConfigPatch({ workZones: workZones.filter((x) => x !== entry) }),
               }),
             ]))
-          : [el(doc, 'li', { className: 'msr-chip-item', text: '暂未添加全局扩展目录（当前仅在各自工作区与群聊目录内直接修改）' })],
+          : [el(doc, 'li', { className: 'msr-chip-item msr-chip-item-empty', text: '暂未添加全局扩展目录（当前仅在各自工作区与群聊目录内直接修改）' })],
       );
 
       const storageNote = protectedStoragePath
@@ -1419,7 +1526,7 @@ function createSecurityReviewUi(deps = {}) {
                 isDefaultReadOnly
                   ? el(doc, 'span', { className: 'msr-subtitle', text: '系统只读' })
                   : el(doc, 'button', {
-                      className: 'msr-btn',
+                      className: 'msr-btn msr-btn-ghost',
                       type: 'button',
                       text: '删除',
                       attrs: { 'data-msr-action': 'remove-rule' },

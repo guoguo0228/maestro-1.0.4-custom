@@ -152,7 +152,7 @@ test('buildThemePalette meets WCAG contrast (>=4.5 text, >=3.0 borders) across a
     ...yoThemes,
     ...Object.entries(THEME_FALLBACKS).map(([id, colors]) => ({
       id: `fallback-${id}`,
-      mode: id === 'light' ? 'light' : 'dark',
+      mode: id === 'light' ? 'light' : (id === 'vibe' ? 'vibe' : 'dark'),
       colors,
     })),
   ];
@@ -161,6 +161,8 @@ test('buildThemePalette meets WCAG contrast (>=4.5 text, >=3.0 borders) across a
     const palette = buildThemePalette(theme.colors, theme.mode);
     const cssVars = paletteToCssVars(palette);
     assert.ok(cssVars.includes('--msr-surface:'), `Missing --msr-surface for ${theme.id}`);
+    assert.ok(cssVars.includes('--msr-panel-text:'), `Missing --msr-panel-text for ${theme.id}`);
+    assert.ok(cssVars.includes('--msr-panel-switch-off-bg:'), `Missing --msr-panel-switch-off-bg for ${theme.id}`);
 
     const textPairs = [
       ['text/surface', palette.text, palette.surface],
@@ -177,6 +179,17 @@ test('buildThemePalette meets WCAG contrast (>=4.5 text, >=3.0 borders) across a
       ['badgeText/badgeBg', palette.badgeText, palette.badgeBg],
       ['codeText/codeBg', palette.codeText, palette.codeBg],
       ['warnCalloutText/warnCalloutBg', palette.warnCalloutText, palette.warnCalloutBg],
+      ['panelText/panelBg', palette.panelText, palette.panelBg],
+      ['panelDim/panelBg', palette.panelDim, palette.panelBg],
+      ['panelOk/panelBg', palette.panelOk, palette.panelBg],
+      ['panelWarn/panelBg', palette.panelWarn, palette.panelBg],
+      ['panelBad/panelBg', palette.panelBad, palette.panelBg],
+      ['panelAccentText/panelBg', palette.panelAccentText, palette.panelBg],
+      ['panelHoverText/panelHover', palette.panelHoverText, palette.panelHover],
+      ['panelHoverBad/panelHover', palette.panelHoverBad, palette.panelHover],
+      ['panelHoverDim/panelHover', palette.panelHoverDim, palette.panelHover],
+      ['panelBtnText/panelBtnBg', palette.panelBtnText, palette.panelBtnBg],
+      ['panelSegActiveText/panelSegActiveBg', palette.panelSegActiveText, palette.panelSegActiveBg],
     ];
     for (const [label, fg, bg] of textPairs) {
       const ratio = contrastRatio(fg, bg);
@@ -189,11 +202,22 @@ test('buildThemePalette meets WCAG contrast (>=4.5 text, >=3.0 borders) across a
       ['accentBorder/surface', palette.accentBorder, palette.surface],
       ['dangerBorder/surface', palette.dangerBorder, palette.surface],
       ['warnCalloutBorder/surface', palette.warnCalloutBorder, palette.surface],
+      ['panelAccentBorder/panelBg', palette.panelAccentBorder, palette.panelBg],
     ];
     for (const [label, bdr, bg] of borderPairs) {
       const ratio = contrastRatio(bdr, bg);
       assert.ok(ratio >= 3.0, `${theme.id} ${label} ratio ${ratio.toFixed(2)} < 3.0`);
     }
+
+    for (const track of [palette.panelSwitchOffBg, palette.panelSwitchOnBg]) {
+      assert.ok(contrastRatio(track, palette.panelBg) >= 3, theme.id + ' track/sidebar');
+      assert.ok(contrastRatio('#ffffff', track) >= 3, theme.id + ' thumb/track');
+    }
+    assert.ok(contrastRatio(palette.panelInputBorder, palette.panelBg) >= 3, theme.id + ' input/sidebar');
+    if (theme.id === 'dre-synth') {
+      assert.ok(contrastRatio(palette.panelDivider, palette.panelBg) < 2.5, 'dre-synth panelDivider must stay softened');
+    }
+
   }
 });
 
@@ -222,8 +246,8 @@ test('showPermissionModal renders metadata safely without XSS, integrates LayerS
     zone: 'soft_protected',
     decisionSource: 'guardian',
     guardianReason: 'Soft-protected folder requires explicit confirmation <script>bad()</script>',
-    paths: ['D:\\Projects\\maestro_104_custom\\work\\test.js'],
-    input: { file_path: 'D:\\Projects\\maestro_104_custom\\work\\test.js' },
+    paths: ['/fixtures/work/test.js'],
+    input: { file_path: '/fixtures/work/test.js' },
   }, (id, payload) => {
     reply = { id, payload };
   });
@@ -242,7 +266,7 @@ test('showPermissionModal renders metadata safely without XSS, integrates LayerS
   assert.equal(reply.payload.behavior, 'allow');
   assert.equal(reply.payload.addRule, true);
   assert.equal(reply.payload.scope, 'session');
-  assert.equal(reply.payload.rulePattern, 'D:\\Projects\\maestro_104_custom\\work\\test.js');
+  assert.equal(reply.payload.rulePattern, '/fixtures/work/test.js');
   assert.equal(layers.length, 0);
 });
 
@@ -323,4 +347,104 @@ test('attachSecuritySettingsPanel and attachGroupChatModeratorToggle wire contro
   assert.equal(toggledState, true);
   assert.equal(toggleCtrl.getChecked(), true);
   assert.equal(groupHost.dataset.allowModeratorDirectEdits, 'true');
+});
+
+test('embedded settings panel strips outer borders/fills while preserving floating .msr-modal and live theme sync', () => {
+  const { doc, win } = createFakeDom();
+  const rootVars = {
+    '--bg-main': '#282a36',
+    '--bg-sidebar': '#21222c',
+    '--bg-activity': '#343746',
+    '--border': '#44475a',
+    '--text-main': '#f8f8f2',
+    '--text-dim': '#6272a4',
+    '--accent-color': '#bd93f9',
+    '--accent-text': '#ff79c6',
+    '--accent-fg': '#282a36',
+    '--success': '#50fa7b',
+    '--warning': '#ffb86c',
+    '--error': '#ff5555',
+  };
+  win.getComputedStyle = () => ({
+    getPropertyValue: (name) => rootVars[name] || '',
+  });
+  const observed = [];
+  class FakeObserver {
+    constructor(cb) {
+      this.cb = cb;
+    }
+    observe(_target, opts) {
+      observed.push({ cb: this.cb, opts });
+    }
+    disconnect() {}
+  }
+  const ui = createSecurityReviewUi({ window: win, document: doc, MutationObserver: FakeObserver, requestAnimationFrame: cb => cb() });
+  const host = doc.createElement('div');
+  doc.body.appendChild(host);
+  ui.attachSecuritySettingsPanel(host);
+
+  const styleEl = doc.getElementById('maestro-security-review-style');
+  assert.ok(styleEl);
+  const css = styleEl.textContent;
+  const embedded = css.split('\n').filter(line => line.includes('--msr-panel-') || line.includes('.msr-settings-host'));
+  assert.ok(embedded.length > 0);
+  for (const rule of embedded) {
+    assert.ok(rule.slice(0, rule.indexOf('{')).split(',').every(s => s.trim().startsWith('.msr-settings-host .msr-panel')), rule);
+  }
+  assert.match(css, /\.msr-table tbody tr:hover td\{color:var\(--msr-panel-hover-text\)/);
+  assert.match(css, /\.msr-btn-danger:hover\{[^}]*color:var\(--msr-panel-hover-bad\)/);
+  assert.match(css, /\.msr-panel\{[^}]*border:none[^}]*background:transparent/);
+  assert.match(css, /\.msr-panel \.msr-section\{[^}]*border-bottom:none/);
+  assert.match(css, /\.msr-panel \.msr-seg\{[^}]*border:none[^}]*background:transparent/);
+  assert.match(css, /\.msr-panel \.msr-chip-item\{[^}]*border:none;background:transparent/);
+  assert.match(css, /\.msr-panel \.msr-switch\{[^}]*border:none/);
+  assert.match(css, /\.msr-panel \.msr-callout\{[^}]*border:none;border-left:2px solid[^}]*background:transparent/);
+  assert.match(css, /\.msr-panel \.msr-details\{[^}]*border:none;border-top:1px solid[^}]*background:transparent/);
+  assert.match(css, /\.msr-modal\{[^}]*background:var\(--msr-surface[^}]*border:1px solid var\(--msr-border-strong/);
+
+  const themeStyle = doc.getElementById('maestro-security-review-theme-style');
+  assert.ok(themeStyle);
+  const darkVars = themeStyle.textContent;
+  assert.ok(darkVars.includes('--msr-panel-bg: rgb(33, 34, 44)'));
+
+  // Switch to light (github-light) then vibe (dre-synth) via refreshTheme / observer
+  doc.documentElement.dataset.themeMode = 'light';
+  Object.assign(rootVars, {
+    '--bg-main': '#ffffff',
+    '--bg-sidebar': '#f6f8fa',
+    '--bg-activity': '#eff2f5',
+    '--border': '#d0d7de',
+    '--text-main': '#24292f',
+    '--text-dim': '#57606a',
+    '--accent-color': '#0969da',
+    '--accent-text': '#0969da',
+    '--accent-fg': '#ffffff',
+    '--success': '#1a7f37',
+    '--warning': '#9a6700',
+    '--error': '#cf222e',
+  });
+  observed[0].cb();
+  assert.ok(themeStyle.textContent.includes('--msr-panel-bg: rgb(246, 248, 250)'));
+  assert.notEqual(themeStyle.textContent, darkVars);
+
+
+  doc.documentElement.dataset.themeMode = 'vibe';
+  Object.assign(rootVars, {
+    '--bg-main': '#0d0221',
+    '--bg-sidebar': '#0a0118',
+    '--bg-activity': '#150530',
+    '--border': '#00d4aa',
+    '--text-main': '#f0e6ff',
+    '--text-dim': '#60e0d0',
+    '--accent-color': '#00ffcc',
+    '--accent-text': '#40ffdd',
+    '--accent-fg': '#0d0221',
+    '--success': '#00ffcc',
+    '--warning': '#ff2a6d',
+    '--error': '#ff2a6d',
+  });
+  observed[0].cb();
+  assert.ok(themeStyle.textContent.includes('--msr-panel-bg: rgb(10, 1, 24)'));
+
+  assert.ok(observed.length > 0);
 });

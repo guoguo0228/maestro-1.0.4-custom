@@ -864,7 +864,7 @@ test('security-review-ui.mjs initSecurityReviewUi does not register blocking pre
   assert.equal(await controller.requestProviderSandboxReconfirmation({
     agentId: 'claude-code',
     mode: 'standard',
-    workDir: 'D:\\Projects\\Project',
+    workDir: '/fixtures/project',
     contextKind: 'desktop',
     maestroSessionId: 'm-sess-1',
     agentSessionId: null,
@@ -1165,6 +1165,43 @@ test('A/B contract fixes: queueResume(roomId, itemId), onAutoRunTriggered 4-arg 
   }
 });
 
+test('group chat create and edit render the idle switch once and show initial members only on create', () => {
+  const vm = require('node:vm');
+  const bundlePath = require.resolve('../../../work/dist/renderer/assets/index-Bvvul4zH.js');
+  const source = fs.readFileSync(bundlePath, 'utf8');
+  const start = source.indexOf('function nN(');
+  const end = source.indexOf('function rN(', start);
+  assert.ok(start !== -1 && end > start, 'packaged group chat dialog');
+  const jsx = (type, props) => ({ type, props });
+  const noop = () => {};
+  // Shallow-render the packaged component without executing effects or starting agent discovery.
+  const render = vm.runInNewContext('(' + source.slice(start, end) + ')', {
+    Q: {
+      useState: value => [value, noop], useCallback: fn => fn,
+      useRef: current => ({ current }), useEffect: noop,
+    },
+    $: { jsx, jsxs: jsx }, Ya: () => ({}), Us: () => ({ selectedAgent: null, detectedAgents: [] }),
+    KM: [], Li: { NEW_GROUP_CHAT: 1, EDIT_GROUP_CHAT: 2 },
+    lp: 'Modal', wd: 'Footer', ou: 'Input', gm: 'Switch', na: 'FolderIcon', F2MemberList: 'MemberList',
+  });
+  function childElements(node) {
+    if (!node?.props) return [];
+    return [node, ...[node.props.children].flat().flatMap(childElements)];
+  }
+  for (const mode of ['create', 'edit']) {
+    const modal = render({ mode, theme: { colors: {} }, isOpen: true, onClose: noop,
+      groupChat: { id: 'room', name: 'Existing', moderatorAgentId: 'codex' } });
+    assert.equal(modal.type, 'Modal');
+    assert.equal(modal.props.title, mode === 'create' ? '新建群聊' : '编辑群聊');
+    const elements = childElements(modal);
+    const switches = elements.filter(el => el.type === 'Switch');
+    assert.equal(switches.length, 1);
+    assert.equal(switches[0].props.ariaLabel, '仅向空闲的智能体派发任务');
+    const members = elements.filter(el => el.type === 'MemberList').map(el => el.props.title);
+    assert.deepEqual(members, mode === 'create' ? ['初始群聊成员'] : []);
+  }
+});
+
 test('renderer permission mode exposes 自动审核 (standard) cleanly per capability, preserves anchors, and forwards standard via preload.js', async () => {
   const vm = require('node:vm');
   const Module = require('node:module');
@@ -1277,6 +1314,7 @@ test('renderer permission mode exposes 自动审核 (standard) cleanly per capab
   assert.equal(idxText.includes('${K===`standard`?`opacity-40'), false);
   assert.ok(idxText.includes('智能体默认使用“自动审核”模式'));
   assert.equal(idxText.includes('attachGroupChatModeratorToggle'), false);
+  assert.doesNotMatch(idxText, /_msrHostRef\b/);
   assert.ok(idxText.includes('group-chat-failed-item'));
   assert.ok(idxText.includes('maestro:default-permission-mode-changed'));
   // Group chat store sync & 3-state wiring stay intact.
