@@ -160,7 +160,7 @@ function describeCmdShellArg(args, index, promptArgs) {
  * 5. Append prompt to args for local execution
  */
 async function buildSpawnSpec(config, substitutedPrompt) {
-    const { session, toolType, projectRoot, sshRemoteConfig, customPath, customArgs, customEnvVars, customModel, customEffort, sshStore, agentConfigValues, } = config;
+    const { session, toolType, projectRoot, sshRemoteConfig, customPath, customArgs, customEnvVars, customModel, customEffort, customServiceTier, sshStore, agentConfigValues, } = config;
     const refusal = unacceptedProviderDenial(toolType, sshRemoteConfig?.enabled);
     if (refusal) return { ok: false, message: refusal };
     // 1. Look up agent definition
@@ -181,6 +181,8 @@ async function buildSpawnSpec(config, substitutedPrompt) {
     const overrides = {
         agentConfigValues: agentConfigValues ?? {},
         sessionCustomModel: customModel, sessionCustomEffort: customEffort,
+        antigravityRemoteId: remote ? sshRemoteConfig?.remoteId : undefined,
+        sessionCustomServiceTier: customServiceTier, isSshEnabled: remote,
         sessionCustomArgs: customArgs, sessionCustomEnvVars: customEnvVars, permissionMode,
     };
     const sanitizeEnv = env => (0, cue_env_sanitizer_1.sanitizeCustomEnvVars)(env, config.onLog).sanitized;

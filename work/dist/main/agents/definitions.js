@@ -165,6 +165,15 @@ exports.AGENT_DEFINITIONS = [
                 argBuilder: (value) => value && value.trim() ? ['-c', `model_reasoning_effort="${value.trim()}"`] : [],
             },
             {
+                key: 'serviceTier',
+                type: 'select',
+                label: 'Speed',
+                description: 'Inherit Codex settings, select standard or fast, or select ultrafast on supported models.',
+                options: ['', 'default', 'priority', 'ultrafast'],
+                default: '',
+                argBuilder: require('../security/guardian/codex-service-tier').serviceTierArgs,
+            },
+            {
                 key: 'reasoningSummary',
                 type: 'select',
                 label: 'Reasoning Summary',

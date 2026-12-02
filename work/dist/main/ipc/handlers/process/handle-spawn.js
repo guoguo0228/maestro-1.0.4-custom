@@ -156,6 +156,9 @@ async function handleProcessSpawn(config, deps, replayContext) {
         if (boundary.blocked) return rejectSecuritySpawn(deps, config.sessionId, boundary.reason);
     }
     const agentConfigValues = agentConfigsStore.get('configs', {})[config.toolType] || {};
+    const modelOverrides = {agentConfigValues, sessionCustomModel: config.sessionCustomModel, sessionCustomEffort: config.sessionCustomEffort};
+    const launchModel = config.toolType === 'antigravity' ? require('../../../security/guardian/antigravity-model-selection')
+        .pinLaunchSelection({...modelOverrides, isSshEnabled: !local, antigravityRemoteId: !local ? config.sessionSshRemoteConfig?.remoteId : undefined}, config.modelId) : modelOverrides;
     if (managed) {
         const ownerSession = typeof config.sessionId === 'string' && config.sessionId
             ? resolve_claude_spawn_context_1.findOwningSessionRecord(deps.sessionsStore.get('sessions', []),
@@ -163,7 +166,7 @@ async function handleProcessSpawn(config, deps, replayContext) {
             : undefined;
         launchContext = { entryPoint: 'desktop', previousAgentId: ownerSession?.toolType,
             maestroSessionId: ownerSession?.id ?? config.sessionId, modelId: config.modelId,
-            overrides: { agentConfigValues, sessionCustomModel: config.sessionCustomModel },
+            overrides: launchModel,
             agentSessionId: config.agentSessionId, reconfirmation: config.reconfirmation,
             ...requestedLaunchProtection(config) };
         const gate = authorizeLocalManagedLaunch({ ...launchContext, agentId: agent.id, mode: permissionMode,
@@ -275,9 +278,11 @@ async function handleProcessSpawn(config, deps, replayContext) {
     });
     const { baseSessionId, claudeResolvedMode, resolvedMaestroPBinPath, resolvedConfigDirKey, isClaudeCode, isSshEnabled, } = claudeContext;
     const overrides = {
-        agentConfigValues,
+        ...launchModel,
         sessionCustomModel: config.sessionCustomModel,
         sessionCustomEffort: config.sessionCustomEffort,
+        sessionCustomServiceTier: config.sessionCustomServiceTier,
+        isSshEnabled,
         sessionCustomArgs: config.sessionCustomArgs,
         sessionCustomEnvVars: config.sessionCustomEnvVars,
         permissionMode: provider ? permissionMode : config.permissionMode,

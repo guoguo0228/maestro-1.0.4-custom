@@ -116,7 +116,12 @@ function run() {
     const marker = "const storageNames = ['createGroupChat'";
     if (!testText.includes(marker)) throw new Error('membership.test.cjs storageNames marker not found');
     testText = testText.replace(marker,
-      "const storageNames = ['resolveAllowModeratorDirectEdits','createGroupChat'");
+      "const storageNames = ['moderatorConfigWithServiceTier','resolveAllowModeratorDirectEdits','createGroupChat'");
+    const globals = 'fs, path, uuid_1:uuid,';
+    if (!testText.includes(globals)) throw new Error('membership.test.cjs storage globals marker not found');
+    testText = testText.replace(globals, `normalizeCodexServiceTier: require(${JSON.stringify(
+      path.join(WORK, 'dist/main/security/guardian/codex-service-tier.js')
+    )}).normalizeCodexServiceTier, ${globals}`);
     // Keep a copy of the extracted helper beside the test as evidence of the
     // work-tree injection; the actual compiled helper is also named in the list.
     fs.writeFileSync(path.join(tmp, 'injected-helper.js'), `${helper}\n`);

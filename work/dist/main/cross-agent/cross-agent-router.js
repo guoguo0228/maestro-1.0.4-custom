@@ -330,10 +330,13 @@ async function startCrossAgentRequest(request, opts) {
     const sessionId = `${crossAgentTypes_1.CROSS_AGENT_SESSION_PREFIX}${request.requestId}`;
     const permissionMode = writable ? (agent.capabilities?.supportsStandardPermissionMode ? 'standard' : 'full') : 'readonly';
     const remote = target.sshRemoteConfig?.enabled === true;
-    const overrides = {
+    let overrides = {
+        antigravityRemoteId: remote ? target.sshRemoteConfig?.remoteId : undefined,
         agentConfigValues, sessionCustomModel: target.customModel, sessionCustomEffort: target.customEffort,
+        sessionCustomServiceTier: target.customServiceTier, isSshEnabled: remote,
         sessionCustomArgs: target.customArgs, sessionCustomEnvVars: target.customEnvVars ?? opts.getCustomEnvVars?.(target.toolType),
     };
+    if (target.toolType === 'antigravity') overrides = require('../security/guardian/antigravity-model-selection').pinLaunchSelection(overrides);
     const launchRequest = { entryPoint: 'cross-agent', agentId: target.toolType, mode: permissionMode, cwd: target.cwd,
         maestroSessionId: target.id, agentSessionId: request.resumeAgentSessionId, overrides,
         handoff: request.handoffAnswer !== undefined, reconfirmation: request.reconfirmation,

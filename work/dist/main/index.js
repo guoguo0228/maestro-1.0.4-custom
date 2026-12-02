@@ -922,6 +922,7 @@ electron_1.app
     // Extensions toggle takes effect without an app restart.
     processManager = new process_manager_1.ProcessManager(() => store.get('encoreFeatures', {}).opencodeServer === true);
     // Note: webServer is created on-demand when user enables web interface (see setupWebServerCallbacks)
+    require("../shared/antigravityCatalogSnapshot").useAntigravityCatalogDirectory(electron_1.app.getPath("userData"));
     agentDetector = new agents_1.AgentDetector();
     // Warm the login-shell PATH cache early so the first agent spawn picks up
     // the user's custom PATH (e.g. node installs outside our hardcoded
@@ -1371,7 +1372,16 @@ electron_1.app
             // config for this run only. A tier or effort the provider cannot
             // honor falls back to the agent's value and is logged as a warning,
             // so a run never silently lands on a different model than asked.
-            const turn = (0, turn_settings_1.resolveCueTurnSettings)(storedSession.toolType, turnSettings, storedSession.customModel, storedSession.customEffort);
+            const ssh = storedSession.sessionSshRemoteConfig;
+            const scope = ssh?.enabled ? ssh.remoteId || false : null;
+            const baseline = storedSession.toolType === 'antigravity'
+                ? require('./security/guardian/antigravity-model-selection').resolveLaunchSelection({
+                    agentConfigValues, sessionCustomModel: storedSession.customModel, sessionCustomEffort: storedSession.customEffort,
+                    antigravityRemoteId: scope, isSshEnabled: !!ssh?.enabled
+                })
+                : {model: storedSession.customModel, effort: storedSession.customEffort};
+            const turn = (0, turn_settings_1.resolveCueTurnSettings)(storedSession.toolType, turnSettings,
+                baseline.model, baseline.effort, storedSession.customServiceTier, scope);
             const turnNote = (0, autorunTurnSettings_1.describeTurnSettings)(turn);
             if (turnNote) {
                 const line = `[CUE] "${subscriptionName}" model: ${turnNote}`;
@@ -1410,6 +1420,7 @@ electron_1.app
                 customEnvVars: storedSession.customEnvVars,
                 customModel: turn.model,
                 customEffort: turn.effort,
+                customServiceTier: turn.serviceTier,
                 // Claude token-source selection (TUI / API / dynamic), read from
                 // the same persisted session record the model fallback above
                 // reads, so Cue runs honor the triggering agent's choice.

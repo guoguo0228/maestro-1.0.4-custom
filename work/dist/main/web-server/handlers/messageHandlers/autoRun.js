@@ -12,6 +12,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+const { normalizeCodexServiceTier } = require("../../../security/guardian/codex-service-tier");
 exports.handleRefreshAutoRunDocs = handleRefreshAutoRunDocs;
 exports.handleConfigureAutoRun = handleConfigureAutoRun;
 exports.handleLaunchGoalRun = handleLaunchGoalRun;
@@ -190,6 +191,7 @@ function handleConfigureAutoRun(ctx, client, message) {
             prTargetBranch: w.prTargetBranch ?? '',
         };
     }
+    const serviceTier = normalizeCodexServiceTier(message.serviceTier);
     const config = {
         documents,
         prompt: message.prompt,
@@ -199,6 +201,7 @@ function handleConfigureAutoRun(ctx, client, message) {
         launch: message.launch,
         model: message.model,
         effort: message.effort,
+        ...(serviceTier ? { serviceTier } : {}),
         ignoreModelHints: message.ignoreModelHints === true || undefined,
         worktree,
     };
@@ -274,6 +277,7 @@ function handleLaunchGoalRun(ctx, client, message) {
         ctx.sendError(client, 'Goal run launch not configured');
         return;
     }
+    const serviceTier = normalizeCodexServiceTier(message.serviceTier);
     ctx.callbacks
         .launchGoalRun(sessionId, {
         goal,
@@ -281,6 +285,7 @@ function handleLaunchGoalRun(ctx, client, message) {
         maxIterations,
         model: message.model,
         effort: message.effort,
+        ...(serviceTier ? { serviceTier } : {}),
     })
         .then((result) => {
         ctx.send(client, {

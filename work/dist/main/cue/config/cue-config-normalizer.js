@@ -40,6 +40,7 @@ const path = __importStar(require("path"));
 const yaml = __importStar(require("js-yaml"));
 const cue_1 = require("../../../shared/cue");
 const modelTiers_1 = require("../../../shared/modelTiers");
+const { normalizeCodexServiceTier } = require("../../security/guardian/codex-service-tier");
 function readPromptFile(projectRoot, promptFile) {
     // Defense-in-depth path containment: the YAML that specifies `prompt_file`
     // is project-owned, but a typo or hand-edit of `../../etc/passwd` should not
@@ -369,6 +370,7 @@ function normalizeSubscription(sub, projectRoot) {
         tier: (0, modelTiers_1.asTierLevel)(sub.tier),
         model: typeof sub.model === 'string' && sub.model.trim() ? sub.model.trim() : undefined,
         effort: (0, modelTiers_1.asTierLevel)(sub.effort),
+        serviceTier: normalizeCodexServiceTier(sub.serviceTier),
         cli_output: typeof sub.cli_output === 'object' &&
             sub.cli_output !== null &&
             typeof sub.cli_output.target === 'string' &&

@@ -78,6 +78,7 @@ const stores_1 = require("../../stores");
 const uuid_1 = require("uuid");
 const sentry_1 = require("../../utils/sentry");
 const modelTiers_1 = require("../../../shared/modelTiers");
+const { normalizeCodexServiceTier } = require("../../security/guardian/codex-service-tier");
 const claudeTokenMode_1 = require("../../../shared/claudeTokenMode");
 const LOG_CONTEXT = '[GroupChat]';
 
@@ -642,7 +643,7 @@ function registerGroupChatHandlers(deps) {
             imageCount: images?.length ?? 0,
         });
     }));
-    electron_1.ipcMain.handle('groupChat:setParticipantModelSettings', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('setParticipantModelSettings'), async (id, name, sessionId, model, effort) => {
+    electron_1.ipcMain.handle('groupChat:setParticipantModelSettings', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('setParticipantModelSettings'), async (id, name, sessionId, model, effort, serviceTier) => {
         if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(id) ||
             typeof name !== 'string' || !name || typeof sessionId !== 'string' || !sessionId ||
             [model, effort].some(value => typeof value !== 'string' || value.length > 512 || /[\x00-\x1f]/.test(value))) {
@@ -651,6 +652,7 @@ function registerGroupChatHandlers(deps) {
         const updated = await (0, group_chat_storage_1.updateParticipant)(id, name, {
             customModel: model.trim() || undefined,
             customEffort: effort.trim() || undefined,
+            ...(serviceTier !== undefined ? { customServiceTier: serviceTier } : {}),
         }, sessionId);
         exports.groupChatEmitters.emitParticipantsChanged?.(id, updated.participants);
     }));
@@ -739,6 +741,9 @@ Respond with ONLY the summary text, no additional commentary.`;
                 // the participant's next real turn.
                 sessionCustomModel: cheapSummary.model,
                 sessionCustomEffort: cheapSummary.effort,
+                sessionCustomServiceTier: participant.agentId === 'codex'
+                    ? normalizeCodexServiceTier(participant.customServiceTier) ?? findParticipantSourceSession(participant)?.customServiceTier
+                    : undefined,
                 sessionSshRemoteConfig: participantSshRemoteConfig,
                 claudeTokenSource: resolveParticipantClaudeTokenSource(participant),
                 acceptWorkspaceTrust: resolveParticipantWorkspaceTrust(participant, effectiveCwd),

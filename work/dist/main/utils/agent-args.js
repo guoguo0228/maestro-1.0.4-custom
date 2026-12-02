@@ -7,7 +7,8 @@ exports.getContextWindowValue = getContextWindowValue;
 exports.prepareDelegatedLaunch = prepareDelegatedLaunch;
 exports.dispatchGuardedAgent = dispatchGuardedAgent;
 const logger_1 = require("./logger");
-const { stripConflictingSecurityCustomArgs } = require("../security/guardian/agent-custom-args");
+const { stripConflictingSecurityCustomArgs, filterUnverifiedUltrafast } = require("../security/guardian/agent-custom-args");
+const { resolveCodexServiceTier } = require('../security/guardian/codex-service-tier');
 const managedProviders = new Set(['codex', 'deepseek-harness', 'claude-code', 'antigravity']);
 const LOG_CONTEXT = '[AgentArgs]';
 /** Parse a space-separated custom args string into an array, respecting quoted segments. */
@@ -256,6 +257,10 @@ function dispatchGuardedAgent(execution, plan, spec, signal) {
 
 /** Resolve unattended turns before handing off the final spawn spec. */
 async function prepareDelegatedLaunch(options, host) {
+    if (options.agent.id === 'antigravity') {
+        options = {...options, overrides: require('../security/guardian/antigravity-model-selection')
+            .pinLaunchSelection({...options.overrides, isSshEnabled: options.isSshEnabled}, options.modelId)};
+    }
     const { nativeLaunchDirectories, nativeModeDenial, requestsVerifiedExecutor, requestedLaunchProtection, authorizeLocalManagedLaunch } = require('../security/local-managed-launch');
     const unsupported = nativeModeDenial(options.agent.id, options.permissionMode);
     if (unsupported) throw Object.assign(new Error(unsupported.reason), { code: unsupported.code });
@@ -300,7 +305,7 @@ async function prepareDelegatedLaunch(options, host) {
             permissionMode: options.writeSource ? permissionMode : 'readonly' });
         if (source.blocked || source.requiresConfirmation) throw new Error(source.reason);
     }
-    const overrides = { ...options.overrides, permissionMode, readOnlyMode: permissionMode === 'readonly' };
+    const overrides = { ...options.overrides, isSshEnabled, permissionMode, readOnlyMode: permissionMode === 'readonly' };
     if (isSshEnabled || !managedProviders.has(agent.id)) {
         // SSH grants belong to the selected remote. Never synthesize local default roots for it.
         if (isSshEnabled && permissionMode === 'readonly' && agent.id === 'antigravity') {
@@ -378,12 +383,17 @@ async function prepareDelegatedLaunch(options, host) {
     return { ...launch, execution };
 }
 /** Apply agent configuration overrides (custom args, env vars, model selection) to base args. */
-function applyAgentConfigOverrides(agent, baseArgs, overrides) {
+function applyAgentConfigOverrides(agent, baseArgs, overrides, acceptedCustomArgs) {
+    const agy = agent?.id === 'antigravity' && agent.configOptions?.some(option => option.key === 'model')
+        ? require('../security/guardian/antigravity-model-selection') : null;
     const room = overrides.roomModelSettings;
     const model = room?.customModel || overrides.sessionCustomModel;
     const effort = room?.customEffort || overrides.sessionCustomEffort;
     let finalArgs = [...baseArgs];
     const agentConfigValues = overrides.agentConfigValues ?? {};
+    const speed = agent?.id === 'codex'
+        ? resolveCodexServiceTier(overrides, agent.configOptions?.find(option => option.key === 'serviceTier')?.default)
+        : undefined;
     let modelSource = 'default';
     // Flags that read-only mode pins (e.g. OpenCode's `--agent plan`). Config
     // options and custom args repeating one of these are dropped below so the
@@ -393,6 +403,10 @@ function applyAgentConfigOverrides(agent, baseArgs, overrides) {
         : { flags: new Set(), valueTakingFlags: new Set() };
     if (agent && agent.configOptions) {
         for (const option of agent.configOptions) {
+            if (agy && (option.key === 'model' || option.key === 'effort')) {
+                if (option.key === 'model' && (model || agentConfigValues.model)) modelSource = model ? 'session' : 'agent';
+                continue;
+            }
             if (!option.argBuilder) {
                 continue;
             }
@@ -410,6 +424,9 @@ function applyAgentConfigOverrides(agent, baseArgs, overrides) {
                     value = option.default;
                     modelSource = 'default';
                 }
+            }
+            else if (option.key === 'serviceTier' && speed) {
+                value = speed.value;
             }
             else if ((option.key === 'effort' || option.key === 'reasoningEffort') &&
                 effort) {
@@ -442,21 +459,13 @@ function applyAgentConfigOverrides(agent, baseArgs, overrides) {
             ? 'agent'
             : 'none';
     const permissionMode = overrides.permissionMode ?? (overrides.readOnlyMode ? 'readonly' : 'standard');
-    let parsedCustomArgs = parseCustomArgs(effectiveCustomArgs);
+    let parsedCustomArgs = acceptedCustomArgs ?? parseCustomArgs(effectiveCustomArgs);
     if (managedProviders.has(agent?.id) && permissionMode !== 'full') {
         parsedCustomArgs = stripConflictingSecurityCustomArgs(agent.id, permissionMode, parsedCustomArgs);
     }
     parsedCustomArgs = stripFlags(parsedCustomArgs, readOnlyPinnedFlags, readOnlyValueTakingFlags);
     // A saved dropdown choice supersedes an older handwritten flag for that
     // setting. Keep other custom flags and preserve legacy args when inheriting.
-    if (agent?.id === 'antigravity') {
-        const selectedFlags = new Set();
-        if (model)
-            selectedFlags.add('--model');
-        if (effort)
-            selectedFlags.add('--effort');
-        parsedCustomArgs = stripFlags(parsedCustomArgs, selectedFlags, selectedFlags);
-    }
     if (agent?.id === 'codex' && (room?.customModel || room?.customEffort)) {
         if (room.customModel) {
             const flags = new Set(['-m', '--model']);
@@ -478,6 +487,7 @@ function applyAgentConfigOverrides(agent, baseArgs, overrides) {
         }
         parsedCustomArgs = kept;
     }
+    if (speed) parsedCustomArgs = speed.filterCustomArgs(parsedCustomArgs);
     if (parsedCustomArgs.length > 0) {
         finalArgs = [...finalArgs, ...parsedCustomArgs];
     }
@@ -488,6 +498,7 @@ function applyAgentConfigOverrides(agent, baseArgs, overrides) {
     // session's own vars REPLACE the provider-level set rather than layering over
     // it, so an agent that sets any var of its own receives none of the provider's.
     // Usage attribution follows the same rule (`effectiveAgentCustomEnvVars`).
+    if (agy) finalArgs = agy.finalizeAntigravityArgs(finalArgs, agy.resolveLaunchSelection(overrides));
     const userEnvVars = overrides.sessionCustomEnvVars ??
         agentConfigValues.customEnvVars;
     const agentDefaultEnvVars = agent?.defaultEnvVars;
@@ -516,7 +527,7 @@ function applyAgentConfigOverrides(agent, baseArgs, overrides) {
             ? 'agent'
             : 'none';
     return {
-        args: finalArgs,
+        args: speed ? filterUnverifiedUltrafast(finalArgs, overrides) : finalArgs,
         effectiveCustomEnvVars: hasEnvVars ? effectiveCustomEnvVars : undefined,
         customArgsSource,
         customEnvSource: hasEnvVars ? customEnvSource : 'none',

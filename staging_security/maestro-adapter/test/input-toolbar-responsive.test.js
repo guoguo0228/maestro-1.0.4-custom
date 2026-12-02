@@ -56,19 +56,11 @@ test('index-Bvvul4zH.js input toolbars wrap cleanly without vertical squashing o
     );
   }
 
-  // 2) Ej model-selector & effort-selector prevent vertical text wrapping & shrinking
-  assert.ok(
-    src.includes(
-      '{className:`relative shrink-0`,ref:p,"data-tour":`model-selector`,children:[(0,$.jsxs)(`button`,{onClick:()=>{f(!d),h(!1)},className:`flex items-center gap-1 text-2xs px-2 py-1 rounded-full cursor-pointer transition-all opacity-60 hover:opacity-100 whitespace-nowrap shrink-0`',
-    ),
-    'model-selector must use shrink-0 wrapper and whitespace-nowrap shrink-0 button',
-  );
-  assert.ok(
-    src.includes(
-      '{className:`relative shrink-0`,ref:g,"data-tour":`effort-selector`,children:[(0,$.jsxs)(`button`,{onClick:()=>{h(!m),f(!1)},className:`flex items-center gap-1 text-2xs px-2 py-1 rounded-full cursor-pointer transition-all opacity-60 hover:opacity-100 whitespace-nowrap shrink-0`',
-    ),
-    'effort-selector must use shrink-0 wrapper and whitespace-nowrap shrink-0 button',
-  );
+  // 2) Ej unified model/effort/fast selector prevents vertical text wrapping & shrinking
+  const picker = src.slice(src.indexOf('var Ej='), src.indexOf('function Dj('));
+  assert.match(picker, /className:"relative shrink-0",ref:p,"data-tour":"model-selector"/);
+  const triggerClasses = picker.match(/"aria-label":"模型与思考强度",className:"([^"]+)"/)?.[1].split(' ') || [];
+  for (const utility of ['whitespace-nowrap', 'shrink-0']) assert.ok(triggerClasses.includes(utility));
 
   // 3) Desktop e6 toolbar: left container no longer uses flex-1 that blocks outer flex-wrap; right toggles wrap cleanly
   const e6Start = src.indexOf('e6=(0,Q.memo)(function');

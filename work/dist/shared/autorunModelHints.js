@@ -220,7 +220,11 @@ function findAllModelHints(content) {
  * back the other way would make it a real cycle. This needs two lookups, not
  * the notes and warnings machinery.
  */
-function settingsKey(toolType, hint, baselineModel, baselineEffort) {
+function settingsKey(toolType, hint, baselineModel, baselineEffort, catalogScope) {
+    if (toolType === 'antigravity') {
+        const turn = require('./autorunTurnSettings').resolveTurnSettings(toolType, hint, baselineModel, baselineEffort, undefined, catalogScope);
+        return `${turn.model ?? ''}\u0000${turn.effort ?? ''}`;
+    }
     let model = baselineModel;
     let effort = baselineEffort;
     if (hint?.tier && hint.tier !== INHERIT_KEYWORD) {
@@ -255,7 +259,7 @@ function settingsKey(toolType, hint, baselineModel, baselineEffort) {
  * @param baselineModel - the agent's configured model, the fallback a hint overrides
  * @param baselineEffort - the agent's configured effort
  */
-function countTasksUnderActiveHint(content, toolType, baselineModel, baselineEffort) {
+function countTasksUnderActiveHint(content, toolType, baselineModel, baselineEffort, catalogScope) {
     let documentHint = null;
     let firstKey = null;
     let count = 0;
@@ -266,7 +270,7 @@ function countTasksUnderActiveHint(content, toolType, baselineModel, baselineEff
             total++;
             const taskHint = markerMatch ? parseModelMarker(markerMatch[1] || '', index, 'task') : null;
             const merged = mergeHints(documentHint, taskHint);
-            const key = settingsKey(toolType, merged, baselineModel, baselineEffort);
+            const key = settingsKey(toolType, merged, baselineModel, baselineEffort, catalogScope);
             if (firstKey === null) {
                 firstKey = key;
                 count = 1;

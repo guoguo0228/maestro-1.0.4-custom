@@ -8,6 +8,7 @@
  * list_desktop_sessions, get_session_history.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+const { normalizeCodexServiceTier } = require("../../../security/guardian/codex-service-tier");
 exports.handleGetSessions = handleGetSessions;
 exports.handleCreateSession = handleCreateSession;
 exports.handleCreateWorktreeSession = handleCreateWorktreeSession;
@@ -83,6 +84,9 @@ function handleCreateSession(ctx, client, message) {
         config.customModel = message.customModel;
     if (message.customEffort)
         config.customEffort = message.customEffort;
+    const serviceTier = toolType === 'codex' && normalizeCodexServiceTier(message.customServiceTier);
+    if (serviceTier)
+        config.customServiceTier = serviceTier;
     if (message.customContextWindow)
         config.customContextWindow = message.customContextWindow;
     // Provenance for the key above. This allowlist is explicit, so omitting it

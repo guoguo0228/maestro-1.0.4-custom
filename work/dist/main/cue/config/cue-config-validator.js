@@ -9,6 +9,7 @@ exports.partitionValidSubscriptions = partitionValidSubscriptions;
 const picomatch_1 = __importDefault(require("picomatch"));
 const cue_1 = require("../../../shared/cue");
 const modelTiers_1 = require("../../../shared/modelTiers");
+const { normalizeCodexServiceTier } = require("../../security/guardian/codex-service-tier");
 function validateGlobPattern(pattern, prefix, errors) {
     // Path-traversal guard: the watcher resolves `watchGlob` against `projectRoot`
     // via chokidar, so any pattern that escapes the project root (via `..`
@@ -259,9 +260,10 @@ function validateTurnSettings(subRecord, prefix, errors) {
     if (subRecord.tier !== undefined && subRecord.model !== undefined) {
         errors.push(`${prefix}: set "tier" or "model", not both`);
     }
-    const hasAny = subRecord.tier !== undefined || subRecord.model !== undefined || subRecord.effort !== undefined;
+    const hasAny = subRecord.tier !== undefined || subRecord.model !== undefined || subRecord.effort !== undefined ||
+        normalizeCodexServiceTier(subRecord.serviceTier) !== undefined;
     if (hasAny && (subRecord.action === 'command' || subRecord.action === 'notify')) {
-        errors.push(`${prefix}: "tier", "model", and "effort" apply to agent runs and are not supported when action is "${subRecord.action}"`);
+        errors.push(`${prefix}: "tier", "model", "effort", and "serviceTier" apply to agent runs and are not supported when action is "${subRecord.action}"`);
     }
 }
 function validateEventSpecificFields(sub, prefix, errors) {

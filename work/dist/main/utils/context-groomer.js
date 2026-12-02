@@ -110,7 +110,7 @@ async function groomContext(options, processManager, agentDetector) {
     }
 }
 async function groomContextOnce(options, processManager, agentDetector) {
-    const { projectRoot, agentType, prompt, agentSessionId, readOnlyMode = false, modelId, timeoutMs = DEFAULT_GROOMING_TIMEOUT_MS, sessionSshRemoteConfig, sshStore, sessionCustomPath, sessionCustomArgs, sessionCustomEnvVars, sessionCustomModel, sessionCustomEffort, disableTools = false, agentConfigValues, claudeTokenSource, acceptWorkspaceTrust, onProgress, } = options;
+    const { projectRoot, agentType, prompt, agentSessionId, readOnlyMode = false, modelId, timeoutMs = DEFAULT_GROOMING_TIMEOUT_MS, sessionSshRemoteConfig, sshStore, sessionCustomPath, sessionCustomArgs, sessionCustomEnvVars, sessionCustomModel, sessionCustomEffort, sessionCustomServiceTier, disableTools = false, agentConfigValues, claudeTokenSource, acceptWorkspaceTrust, onProgress, } = options;
     const groomerSessionId = `groomer-${(0, uuid_1.v4)()}`;
     const startTime = Date.now();
     logger_1.logger.info('Starting context grooming', LOG_CONTEXT, {
@@ -146,6 +146,8 @@ async function groomContextOnce(options, processManager, agentDetector) {
         sessionCustomEnvVars,
         sessionCustomModel,
         sessionCustomEffort,
+        sessionCustomServiceTier,
+        isSshEnabled: sessionSshRemoteConfig?.enabled === true,
         readOnlyMode,
     });
     const resolvedArgs = disableTools && agent.noToolsArgs?.length

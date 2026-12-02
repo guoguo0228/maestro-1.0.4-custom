@@ -25,6 +25,7 @@ exports.applyCueTurnSettingsPatch = applyCueTurnSettingsPatch;
 exports.parseCueTurnSettingsInput = parseCueTurnSettingsInput;
 const autorunTurnSettings_1 = require("../autorunTurnSettings");
 const modelTiers_1 = require("../modelTiers");
+const { normalizeCodexServiceTier } = require("../../main/security/guardian/codex-service-tier");
 /**
  * Lift the model fields off a subscription. `undefined` when none is set, so an
  * ordinary subscription threads nothing through the queue.
@@ -38,24 +39,36 @@ function cueTurnSettingsOf(sub) {
         settings.model = model;
     if (sub.effort)
         settings.effort = sub.effort;
+    const serviceTier = normalizeCodexServiceTier(sub.serviceTier);
+    if (serviceTier)
+        settings.serviceTier = serviceTier;
     return Object.keys(settings).length > 0 ? settings : undefined;
 }
 /**
  * Resolve a subscription's settings against the agent that runs it.
  * `agentModel` / `agentEffort` are the agent's own configured values.
  */
-function resolveCueTurnSettings(toolType, settings, agentModel, agentEffort) {
+function resolveCueTurnSettings(toolType, settings, agentModel, agentEffort, agentServiceTier, catalogScope) {
     const pinnedModel = settings?.model?.trim();
     // A pinned model replaces the tier outright. The validator refuses both on
     // one subscription; dropping the tier here keeps a hand-built value from
     // reporting a tier note for a model it did not choose.
     const tier = pinnedModel ? undefined : settings?.tier;
     const effort = settings?.effort;
-    const resolved = (0, autorunTurnSettings_1.resolveTurnSettings)(toolType, tier || effort
-        ? { tier, effort, line: 0, scopes: { tier: 'subscription', effort: 'subscription' } }
-        : null, agentModel, agentEffort);
+    const serviceTier = normalizeCodexServiceTier(settings?.serviceTier);
+    let model = pinnedModel || agentModel, baselineEffort = agentEffort;
+    if (pinnedModel && toolType === 'antigravity') {
+        const selection = require('../../main/security/guardian/antigravity-model-selection').resolveLaunchSelection({
+            roomModelSettings: {customModel: pinnedModel}, sessionCustomModel: agentModel, sessionCustomEffort: agentEffort,
+            antigravityRemoteId: catalogScope, isSshEnabled: catalogScope === false
+        });
+        model = selection.model;
+        baselineEffort = selection.effort;
+    }
+    const resolved = (0, autorunTurnSettings_1.resolveTurnSettings)(toolType, tier || effort || serviceTier
+        ? { tier, effort, serviceTier, line: 0, scopes: { tier: 'subscription', effort: 'subscription', serviceTier: 'subscription' } }
+        : null, model, baselineEffort, agentServiceTier, catalogScope);
     if (pinnedModel) {
-        resolved.model = pinnedModel;
         resolved.notes.unshift(`model="${pinnedModel}" (subscription)`);
     }
     return resolved;
@@ -64,7 +77,7 @@ function resolveCueTurnSettings(toolType, settings, agentModel, agentEffort) {
 function sameCueTurnSettings(a, b) {
     const x = cueTurnSettingsOf(a) ?? {};
     const y = cueTurnSettingsOf(b) ?? {};
-    return x.tier === y.tier && x.model === y.model && x.effort === y.effort;
+    return x.tier === y.tier && x.model === y.model && x.effort === y.effort && x.serviceTier === y.serviceTier;
 }
 /**
  * Compact label for a model choice as written in YAML (`tier high, effort low`,
@@ -78,13 +91,14 @@ function formatCueTurnSettings(sub) {
     return [
         settings.model ? `model ${settings.model}` : settings.tier ? `tier ${settings.tier}` : '',
         settings.effort ? `effort ${settings.effort}` : '',
+        settings.serviceTier ? `serviceTier ${settings.serviceTier}` : '',
     ]
         .filter(Boolean)
         .join(', ');
 }
 /** Whether a patch asks for any change at all. */
 function hasCueTurnSettingsPatch(patch) {
-    return (!!patch && (patch.tier !== undefined || patch.model !== undefined || patch.effort !== undefined));
+    return (!!patch && (patch.tier !== undefined || patch.model !== undefined || patch.effort !== undefined || patch.serviceTier !== undefined));
 }
 /**
  * Apply a model-choice patch to a raw subscription record, in place.
@@ -106,9 +120,10 @@ function applyCueTurnSettingsPatch(target, patch) {
     }
     if (model === '')
         return 'model needs a model id';
-    const setsAny = !!patch.tier || !!model || !!patch.effort;
+    const serviceTier = normalizeCodexServiceTier(patch.serviceTier);
+    const setsAny = !!patch.tier || !!model || !!patch.effort || !!serviceTier;
     if (setsAny && (target.action === 'command' || target.action === 'notify')) {
-        return `a model, tier, or effort applies to agent runs, not to an action "${String(target.action)}" subscription`;
+        return `model, tier, effort, and serviceTier apply to agent runs and cannot be set on an action "${String(target.action)}" subscription`;
     }
     if (patch.tier !== undefined) {
         if (patch.tier === null)
@@ -132,6 +147,10 @@ function applyCueTurnSettingsPatch(target, patch) {
         else
             target.effort = patch.effort;
     }
+    if (patch.serviceTier === null || patch.serviceTier === '')
+        delete target.serviceTier;
+    else if (serviceTier)
+        target.serviceTier = serviceTier;
     return null;
 }
 /**
@@ -156,5 +175,5 @@ function parseCueTurnSettingsInput(input) {
     if (tier && model) {
         return { ok: false, error: 'pass --tier or --model, not both', code: 'TIER_AND_MODEL' };
     }
-    return { ok: true, settings: cueTurnSettingsOf({ tier, model, effort }) ?? {} };
+    return { ok: true, settings: cueTurnSettingsOf({ tier, model, effort, serviceTier: input.serviceTier }) ?? {} };
 }

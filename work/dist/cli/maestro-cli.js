@@ -4995,6 +4995,7 @@ function formatAgentDetail(agent2) {
   );
   addConfig("Model", agent2.customModel);
   addConfig("Effort", agent2.customEffort);
+  addConfig("Speed", agent2.customServiceTier);
   addConfig(
     "Context window",
     typeof agent2.customContextWindow === "number" ? String(agent2.customContextWindow) : void 0
@@ -70864,6 +70865,15 @@ var init_definitions = __esm({
             argBuilder: (value) => value && value.trim() ? ["-c", `model_reasoning_effort="${value.trim()}"`] : []
           },
           {
+            key: "serviceTier",
+            type: "select",
+            label: "Speed",
+            description: "Inherit Codex settings, select standard or fast, or select ultrafast on supported models.",
+            options: ["", "default", "priority", "ultrafast"],
+            default: "",
+            argBuilder: (value) => cliMainModule("security/guardian/codex-service-tier").serviceTierArgs(value)
+          },
+          {
             key: "reasoningSummary",
             type: "select",
             label: "Reasoning Summary",
@@ -70987,9 +70997,10 @@ var init_definitions = __esm({
         configOptions: [
           {
             key: "model",
-            type: "text",
+            type: "select",
             label: "Model",
-            description: "Model slug override (e.g., gemini-3.6-flash-high). Leave empty to use the CLI default. Run `agy --help` for the slugs your account can reach.",
+            options: [""],
+            description: "Antigravity model ID from the account catalog.",
             default: "",
             argBuilder: (value) => value && value.trim() ? ["--model", value.trim()] : []
           },
@@ -70997,8 +71008,9 @@ var init_definitions = __esm({
             key: "effort",
             type: "select",
             label: "Reasoning Effort",
-            description: "How much the model should reason before responding.",
-            options: ["", "low", "medium", "high"],
+            description: "Antigravity reasoning effort.",
+            dynamic: true,
+            options: ["", "low", "medium", "high", "xhigh", "max"],
             default: "",
             argBuilder: (value) => value && value.trim() ? ["--effort", value.trim()] : []
           },
@@ -72690,9 +72702,35 @@ function buildAdditionalDirArgs(agent2, dirs) {
   }
   return agent2.additionalDirArgs(dirs);
 }
-function applyAgentConfigOverrides(agent2, baseArgs, overrides) {
+function cliAntigravitySelection() {
+  cliMainModule("../shared/antigravityCatalogSnapshot").useAntigravityCatalogDirectory(getConfigDir());
+  return cliMainModule("security/guardian/antigravity-model-selection");
+}
+function cliRunSelection(session, model, effort) {
+  if (session.toolType !== "antigravity") {
+    return { model: model ?? session.customModel, effort: effort ?? session.customEffort };
+  }
+  const selector = cliAntigravitySelection(), ssh = session.sessionSshRemoteConfig;
+  const scope = ssh?.enabled ? selector.catalogScope(ssh.remoteId, true) : null;
+  const baseline = selector.resolveLaunchSelection({
+    roomModelSettings: {customModel: model}, sessionCustomModel: session.customModel,
+    sessionCustomEffort: session.customEffort, agentConfigValues: readAgentConfig(session.toolType),
+    antigravityRemoteId: scope, isSshEnabled: !!ssh?.enabled
+  });
+  return { ...(effort ? selector.applyTurnEffort(baseline.model, effort, scope) : baseline), scope };
+}
+function applyAgentConfigOverrides(agent2, baseArgs, overrides, acceptedCustomArgs) {
+  if (agent2?.id === "antigravity") {
+    cliAntigravitySelection();
+    return cliMainModule("utils/agent-args").applyAgentConfigOverrides(agent2, baseArgs, overrides, acceptedCustomArgs);
+  }
   let finalArgs = [...baseArgs];
   const agentConfigValues = overrides.agentConfigValues ?? {};
+  const speed = agent2?.id === "codex"
+    ? cliMainModule("security/guardian/codex-service-tier").resolveCodexServiceTier(overrides, agent2.configOptions?.find(option => option.key === "serviceTier")?.default)
+    : undefined;
+  const model = overrides.roomModelSettings?.customModel || overrides.sessionCustomModel;
+  const effort = overrides.roomModelSettings?.customEffort || overrides.sessionCustomEffort;
   let modelSource = "default";
   const { flags: readOnlyPinnedFlags, valueTakingFlags: readOnlyValueTakingFlags } = overrides.readOnlyMode ? classifyReadOnlyFlags(agent2?.readOnlyArgs ?? []) : { flags: /* @__PURE__ */ new Set(), valueTakingFlags: /* @__PURE__ */ new Set() };
   if (agent2 && agent2.configOptions) {
@@ -72702,8 +72740,8 @@ function applyAgentConfigOverrides(agent2, baseArgs, overrides) {
       }
       let value;
       if (option.key === "model") {
-        if (overrides.sessionCustomModel !== void 0 && overrides.sessionCustomModel !== "") {
-          value = overrides.sessionCustomModel;
+        if (model) {
+          value = model;
           modelSource = "session";
         } else if (agentConfigValues[option.key] !== void 0) {
           value = agentConfigValues[option.key];
@@ -72712,8 +72750,10 @@ function applyAgentConfigOverrides(agent2, baseArgs, overrides) {
           value = option.default;
           modelSource = "default";
         }
-      } else if ((option.key === "effort" || option.key === "reasoningEffort") && overrides.sessionCustomEffort !== void 0 && overrides.sessionCustomEffort !== "") {
-        value = overrides.sessionCustomEffort;
+      } else if (option.key === "serviceTier" && speed) {
+        value = speed.value;
+      } else if ((option.key === "effort" || option.key === "reasoningEffort") && effort) {
+        value = effort;
       } else {
         value = agentConfigValues[option.key] !== void 0 ? agentConfigValues[option.key] : option.default;
       }
@@ -72733,13 +72773,14 @@ function applyAgentConfigOverrides(agent2, baseArgs, overrides) {
   let customArgsSource = overrides.sessionCustomArgs ? "session" : agentConfigValues.customArgs ? "agent" : "none";
   const mode = overrides.permissionMode ?? (overrides.readOnlyMode ? "readonly" : "standard");
   const userArgs = parseCustomArgs(effectiveCustomArgs);
-  const parsedCustomArgs = stripFlags(
+  let parsedCustomArgs = stripFlags(
     isManagedCliAgent(agent2?.id) && mode !== "full" && userArgs.length
       ? cliMainModule("security").stripConflictingSecurityCustomArgs(agent2.id, mode, userArgs)
       : userArgs,
     readOnlyPinnedFlags,
     readOnlyValueTakingFlags
   );
+  if (speed) parsedCustomArgs = speed.filterCustomArgs(parsedCustomArgs);
   if (parsedCustomArgs.length > 0) {
     finalArgs = [...finalArgs, ...parsedCustomArgs];
   } else {
@@ -72762,7 +72803,7 @@ function applyAgentConfigOverrides(agent2, baseArgs, overrides) {
   const hasEnvVars = effectiveCustomEnvVars && Object.keys(effectiveCustomEnvVars).length > 0;
   const customEnvSource = overrides.sessionCustomEnvVars ? "session" : agentConfigValues.customEnvVars ? "agent" : "none";
   return {
-    args: finalArgs,
+    args: speed ? cliMainModule("security/guardian/agent-custom-args").filterUnverifiedUltrafast(finalArgs, overrides) : finalArgs,
     effectiveCustomEnvVars: hasEnvVars ? effectiveCustomEnvVars : void 0,
     customArgsSource,
     customEnvSource: hasEnvVars ? customEnvSource : "none",
@@ -74806,6 +74847,9 @@ function resolveAgentOverrides(toolType, def, baseArgs, overrides, readOnlyMode)
     agentConfigValues,
     sessionCustomModel: overrides.customModel,
     sessionCustomEffort: overrides.customEffort,
+    sessionCustomServiceTier: overrides.customServiceTier,
+    roomModelSettings: overrides.roomModelSettings,
+    isSshEnabled: overrides.isSshEnabled, antigravityRemoteId: overrides.antigravityRemoteId,
     sessionCustomArgs: overrides.customArgs,
     sessionCustomEnvVars: overrides.customEnvVars,
     permissionMode: overrides.permissionMode,
@@ -74938,9 +74982,14 @@ async function prepareCliAgentLaunch(def, cwd, prompt, agentSessionId, ssh, over
       permissionMode: overrides.permissionMode, readOnlyMode: overrides.permissionMode === "readonly",
       agentConfigValues: readAgentConfig(def.id), sessionCustomModel: overrides.customModel,
       sessionCustomEffort: overrides.customEffort, sessionCustomArgs: overrides.customArgs,
+      sessionCustomServiceTier: overrides.customServiceTier, roomModelSettings: overrides.roomModelSettings, isSshEnabled: ssh,
       sessionCustomEnvVars: overrides.customEnvVars
     }
   };
+  if (def.id === "antigravity") {
+    request.overrides.antigravityRemoteId = ssh ? overrides.antigravityRemoteId : undefined;
+    request.overrides = cliAntigravitySelection().pinLaunchSelection({...overrides.antigravityLaunch, ...request.overrides});
+  }
   if (security.isGuardianContext({ env: process.env, sessionCustomEnvVars: overrides.customEnvVars }) ||
       security.isGuardianContext({ sessionCustomEnvVars: request.overrides.agentConfigValues.customEnvVars })) {
     throw new Error("Guardian cannot start a nested CLI agent.");
@@ -75576,10 +75625,16 @@ async function spawnCliAgentChecked(toolType, cwd, prompt, agentSessionId, optio
   if (security.isGuardianContext({ env: process.env, sessionCustomEnvVars: options?.customEnvVars })) {
     throw new Error("Guardian cannot start a nested CLI agent.");
   }
+  let modelOverrides = { sessionCustomModel: options?.customModel, agentConfigValues: readAgentConfig(toolType) };
+  if (toolType === "antigravity") {
+    modelOverrides = cliAntigravitySelection().pinLaunchSelection({...modelOverrides, sessionCustomEffort: options?.customEffort,
+      roomModelSettings: options?.roomModelSettings, isSshEnabled: !!options?.sshRemoteConfig?.enabled,
+      antigravityRemoteId: options?.sshRemoteConfig?.enabled ? options.sshRemoteConfig.remoteId : undefined});
+  }
   const boundary = security.evaluateCliSpawnBoundary({
     agentId: toolType, cwd, permissionMode, additionalDirs: options?.additionalDirectories,
     maestroSessionId: options?.maestroSessionId, agentSessionId, reconfirmation: options?.reconfirmation,
-    overrides: { sessionCustomModel: options?.customModel, agentConfigValues: readAgentConfig(toolType) },
+    overrides: modelOverrides,
     isSshEnabled: !!options?.sshRemoteConfig?.enabled, dataDir: getConfigDir()
   });
   if (boundary.blocked || boundary.requiresConfirmation) throw new Error(boundary.reason);
@@ -75591,6 +75646,11 @@ async function spawnCliAgentChecked(toolType, cwd, prompt, agentSessionId, optio
     permissionMode, boundary, maestroSessionId: options?.maestroSessionId, reconfirmation: options?.reconfirmation, fallbackCwd: options?.fallbackCwd,
     customModel: options?.customModel,
     customEffort: options?.customEffort,
+    antigravityRemoteId: sshRemoteConfig?.enabled ? sshRemoteConfig.remoteId : undefined,
+    antigravityLaunch: toolType === "antigravity" ? modelOverrides : undefined,
+    customServiceTier: options?.customServiceTier,
+    roomModelSettings: options?.roomModelSettings,
+    isSshEnabled: Boolean(sshRemoteConfig?.enabled),
     customArgs: options?.customArgs,
     customEnvVars: options?.customEnvVars,
     appendSystemPrompt: options?.appendSystemPrompt,
@@ -82709,7 +82769,8 @@ var init_modelTiers = __esm({
       // `xhigh` stays the ceiling because it is the highest rung EVERY model
       // lists; `max` and `ultra` are per-model.
       codex: { low: "low", medium: "medium", high: "xhigh" },
-      // Ladder: low, medium, high - the one provider where the mapping IS the identity.
+      antigravity: { low: "low", medium: "medium", high: "high" },
+      // The generic levels are also native levels on Factory Droid.
       "factory-droid": { low: "low", medium: "medium", high: "high" },
       // Ladder: low, medium, high, xhigh. Even-length, so "middle" is a judgment
       // call: medium takes the lower of the two central rungs, matching the name.
@@ -82813,7 +82874,11 @@ function settingsKey(toolType, hint, baselineModel, baselineEffort) {
   }
   return `${model ?? ""}\0${effort ?? ""}`;
 }
-function countTasksUnderActiveHint(content, toolType, baselineModel, baselineEffort) {
+function countTasksUnderActiveHint(content, toolType, baselineModel, baselineEffort, scope) {
+  if (toolType === "antigravity") {
+    cliAntigravitySelection();
+    return cliMainModule("../shared/autorunModelHints").countTasksUnderActiveHint(content, toolType, baselineModel, baselineEffort, scope);
+  }
   let documentHint = null;
   let firstKey = null;
   let count2 = 0;
@@ -83067,7 +83132,7 @@ function checkedCliSession(session, forceReadOnly = false) {
   const boundary = cliMainModule("security").evaluateCliSpawnBoundary({
     cwd: session.cwd, permissionMode: forceReadOnly ? "readonly" : session.permissionMode ?? (session.readOnlyMode ? "readonly" : "standard"),
     additionalDirs: session.additionalDirectories, agentId: session.toolType, dataDir: getConfigDir(),
-    maestroSessionId: session.id, modelId: session.customModel
+    maestroSessionId: session.id, modelId: session.toolType === "antigravity" ? cliRunSelection(session).model : session.customModel
   });
   if (boundary.blocked || boundary.requiresConfirmation) throw new Error(boundary.reason);
   // Keep session grants distinct from the fresh policy projection used for each child.
@@ -83144,7 +83209,14 @@ var init_newSessionMessage = __esm({
 });
 
 // src/shared/autorunTurnSettings.ts
-function resolveTurnSettings(toolType, hint, agentModel, agentEffort) {
+function normalizeCliServiceTier(value) {
+  return cliMainModule("security/guardian/codex-service-tier").normalizeCodexServiceTier(value);
+}
+function resolveTurnSettings(toolType, hint, agentModel, agentEffort, agentServiceTier, scope) {
+  if (toolType === "antigravity") {
+    cliAntigravitySelection();
+    return cliMainModule("../shared/autorunTurnSettings").resolveTurnSettings(toolType, hint, agentModel, agentEffort, agentServiceTier, scope);
+  }
   const notes = [];
   const warnings = [];
   let model = agentModel;
@@ -83179,7 +83251,14 @@ function resolveTurnSettings(toolType, hint, agentModel, agentEffort) {
       );
     }
   }
-  return { model, effort, notes, warnings };
+  const resolved = { model, effort, notes, warnings };
+  if (toolType === "codex") {
+    const requested = normalizeCliServiceTier(hint?.serviceTier);
+    const serviceTier = requested ?? normalizeCliServiceTier(agentServiceTier);
+    if (serviceTier) resolved.serviceTier = serviceTier;
+    if (requested) notes.push(`serviceTier="${requested}" (${hint.scopes?.serviceTier ?? "document"})`);
+  }
+  return resolved;
 }
 function describeTurnSettings(resolved) {
   const parts = [...resolved.notes, ...resolved.warnings];
@@ -119989,7 +120068,14 @@ async function* runPlaybook(session3, playbook, folderPath, options = {}) {
     ignoreModelHints = false
   } = options;
   const batchStartTime = Date.now();
-  const cheapSynopsis = () => cheapTurnSettings(session3.toolType);
+  const baseline = cliRunSelection(session3, runModel, runEffort);
+  const cheapSynopsis = () => {
+    const cheap = cheapTurnSettings(session3.toolType);
+    if (session3.toolType === "antigravity" && cheap.effort) {
+      return cliAntigravitySelection().applyTurnEffort(baseline.model, cheap.effort, baseline.scope);
+    }
+    return { model: cheap.model ?? baseline.model, effort: cheap.effort ?? baseline.effort };
+  };
   const isGit = !session3.sessionSshRemoteConfig?.enabled && isGitRepo(session3.cwd);
   const gitBranch = isGit ? getGitBranch(session3.cwd) : undefined;
   const groups = readGroups();
@@ -120330,8 +120416,7 @@ async function* runPlaybook(session3, playbook, folderPath, options = {}) {
           const hintSegment = ignoreModelHints ? void 0 : countTasksUnderActiveHint(
             expandedDocContent,
             session3.toolType,
-            runModel ?? session3.customModel,
-            runEffort ?? session3.customEffort
+            baseline.model, baseline.effort, baseline.scope
           );
           const selectionBlock = await getCliTaskSelectionBlock(
             playbook.taskSelectionMode,
@@ -120366,9 +120451,10 @@ ${expandedDocContent}`,
           const turnSettings = resolveTurnSettings(
             session3.toolType,
             ignoreModelHints ? null : findActiveModelHint(expandedDocContent),
-            runModel ?? session3.customModel,
-            runEffort ?? session3.customEffort
+            baseline.model, baseline.effort,
+            options.serviceTier ?? session3.customServiceTier, baseline.scope
           );
+          if (baseline.warning) turnSettings.warnings.unshift(baseline.warning);
           const turnSettingsNote = describeTurnSettings(turnSettings);
           if (turnSettingsNote) {
             yield {
@@ -120394,6 +120480,7 @@ ${expandedDocContent}`,
             () => spawnAgent(session3.toolType, session3.cwd, finalPrompt, void 0, {
               customModel: turnSettings.model,
               customEffort: turnSettings.effort,
+              customServiceTier: turnSettings.serviceTier,
               permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
               maestroSessionId: session3.id,
               customArgs: session3.customArgs,
@@ -120480,8 +120567,9 @@ ${expandedDocContent}`,
                   // (codex, opencode): there is nothing to downgrade TO, so the
                   // synopsis inherits, and it must inherit the same value the task
                   // ran under - the run override, not just the session's.
-                  customModel: cheapSynopsis().model ?? runModel ?? session3.customModel,
-                  customEffort: cheapSynopsis().effort ?? runEffort ?? session3.customEffort,
+                  customModel: cheapSynopsis().model,
+                  customEffort: cheapSynopsis().effort,
+                  customServiceTier: options.serviceTier ?? session3.customServiceTier,
                   permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
                   maestroSessionId: session3.id,
                   customArgs: session3.customArgs,
@@ -121008,6 +121096,7 @@ async function runPlaybook2(playbookId, options) {
       skipSynopsis: options.synopsis === false,
       // --no-synopsis sets synopsis to false
       model: options.model?.trim() || void 0,
+      serviceTier: normalizeCliServiceTier(options.serviceTier),
       effort: options.effort?.trim() || void 0,
       ignoreModelHints: options.ignoreModelHints || void 0
     });
@@ -121272,8 +121361,9 @@ async function requestHandoffBlurb(session3, agentSessionId, appendSystemPrompt,
         source: "cli:goal-synopsis"
       },
       () => spawnAgent(session3.toolType, session3.cwd, GOAL_SYNOPSIS_REQUEST_PROMPT, agentSessionId, {
-        customModel: runOverrides.model ?? session3.customModel,
-        customEffort: runOverrides.effort ?? session3.customEffort,
+        customModel: runOverrides.model,
+        customEffort: runOverrides.effort,
+        customServiceTier: runOverrides.serviceTier ?? session3.customServiceTier,
         permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
         maestroSessionId: session3.id,
         additionalDirectories: session3.additionalDirectories,
@@ -121298,6 +121388,7 @@ async function requestHandoffBlurb(session3, agentSessionId, appendSystemPrompt,
 async function* runGoal(session3, goalConfig, options = {}) {
   session3 = checkedCliSession(session3);
   const { writeHistory = true, verbose = false, model: runModel, effort: runEffort } = options;
+  const baseline = cliRunSelection(session3, runModel, runEffort);
   const runStartTime = Date.now();
   const isGit = !session3.sessionSshRemoteConfig?.enabled && isGitRepo(session3.cwd);
   const gitBranch = isGit ? getGitBranch(session3.cwd) : undefined;
@@ -121385,8 +121476,9 @@ async function* runGoal(session3, goalConfig, options = {}) {
           source: "cli:goal"
         },
         () => spawnAgent(session3.toolType, session3.cwd, prompt, void 0, {
-          customModel: runModel ?? session3.customModel,
-          customEffort: runEffort ?? session3.customEffort,
+          customModel: baseline.model,
+          customEffort: baseline.effort,
+          customServiceTier: options.serviceTier ?? session3.customServiceTier,
           permissionMode: session3.permissionMode ?? (session3.readOnlyMode ? "readonly" : "standard"),
           maestroSessionId: session3.id,
           additionalDirectories: session3.additionalDirectories,
@@ -121477,7 +121569,7 @@ async function* runGoal(session3, goalConfig, options = {}) {
           session3,
           result.agentSessionId,
           appendSystemPrompt,
-          { model: runModel, effort: runEffort }
+          { model: baseline.model, effort: baseline.effort, serviceTier: options.serviceTier }
         );
         if (handoff.usageStats) {
           totalInputTokens += handoff.usageStats.inputTokens || 0;
@@ -121647,6 +121739,7 @@ async function runVisibleGoalRun(agent2, goalConfig, options) {
           exitCriteria: goalConfig.exitCriteria || void 0,
           maxIterations: goalConfig.maxIterations,
           ...options.model?.trim() && { model: options.model.trim() },
+          serviceTier: normalizeCliServiceTier(options.serviceTier),
           ...options.effort?.trim() && { effort: options.effort.trim() }
         },
         "launch_goal_run_result",
@@ -121789,6 +121882,7 @@ async function goalRun(agentId, goal, options) {
       // --no-history sets history to false
       verbose: options.verbose,
       model: options.model?.trim() || void 0,
+      serviceTier: normalizeCliServiceTier(options.serviceTier),
       effort: options.effort?.trim() || void 0
     });
     for await (const event of generator) {
@@ -121968,6 +122062,7 @@ async function runDoc(docs, options) {
       verbose: options.verbose,
       skipSynopsis: options.synopsis === false,
       model: options.model?.trim() || void 0,
+      serviceTier: normalizeCliServiceTier(options.serviceTier),
       effort: options.effort?.trim() || void 0,
       ignoreModelHints: options.ignoreModelHints || void 0
     });
@@ -122379,6 +122474,7 @@ function showAgent(agentId, options) {
       customEnvVars: agent2.customEnvVars ?? null,
       customModel: agent2.customModel ?? null,
       customEffort: agent2.customEffort ?? null,
+      customServiceTier: agent2.customServiceTier ?? null,
       customContextWindow: agent2.customContextWindow ?? null,
       // Claude token source: friendly tri-state plus the raw stored pair.
       tokenSource: agent2.toolType === "claude-code" ? tokenSource : null,
@@ -122767,6 +122863,7 @@ async function send(agentIdArg, message, options) {
       readOnlyMode: options.readOnly,
       customModel: agent2.customModel,
       customEffort: agent2.customEffort,
+      customServiceTier: agent2.customServiceTier,
       permissionMode: agent2.permissionMode ?? (agent2.readOnlyMode ? "readonly" : "standard"),
       maestroSessionId: agent2.id,
       customArgs: agent2.customArgs,
@@ -128709,6 +128806,7 @@ async function autoRun(docs, options) {
           launch: options.launch,
           worktree,
           ...runModel && { model: runModel },
+          serviceTier: normalizeCliServiceTier(options.serviceTier),
           ...runEffort && { effort: runEffort },
           ...options.ignoreModelHints && { ignoreModelHints: true }
         },
@@ -128805,17 +128903,26 @@ function cueTurnSettingsOf(sub) {
   const model = sub.model?.trim();
   if (model) settings2.model = model;
   if (sub.effort) settings2.effort = sub.effort;
+  const speed = cliMainModule("security/guardian/codex-service-tier").normalizeCodexServiceTier(sub.serviceTier);
+  if (speed) settings2.serviceTier = speed;
   return Object.keys(settings2).length > 0 ? settings2 : void 0;
 }
-function resolveCueTurnSettings(toolType, settings2, agentModel, agentEffort) {
+function resolveCueTurnSettings(toolType, settings2, agentModel, agentEffort, agentServiceTier, scope) {
+  if (toolType === "antigravity") {
+    cliAntigravitySelection();
+    return cliMainModule("../shared/cue/turn-settings").resolveCueTurnSettings(toolType, settings2, agentModel, agentEffort, agentServiceTier, scope);
+  }
   const pinnedModel = settings2?.model?.trim();
   const tier2 = pinnedModel ? void 0 : settings2?.tier;
   const effort = settings2?.effort;
+  const serviceTier = normalizeCliServiceTier(settings2?.serviceTier);
   const resolved = resolveTurnSettings(
     toolType,
-    tier2 || effort ? { tier: tier2, effort, line: 0, scopes: { tier: "subscription", effort: "subscription" } } : null,
+    tier2 || effort || serviceTier ? { tier: tier2, effort, serviceTier, line: 0,
+      scopes: { tier: "subscription", effort: "subscription", serviceTier: "subscription" } } : null,
     agentModel,
-    agentEffort
+    agentEffort,
+    agentServiceTier
   );
   if (pinnedModel) {
     resolved.model = pinnedModel;
@@ -128828,11 +128935,12 @@ function formatCueTurnSettings(sub) {
   if (!settings2) return "";
   return [
     settings2.model ? `model ${settings2.model}` : settings2.tier ? `tier ${settings2.tier}` : "",
-    settings2.effort ? `effort ${settings2.effort}` : ""
+    settings2.effort ? `effort ${settings2.effort}` : "",
+    settings2.serviceTier ? `serviceTier ${settings2.serviceTier}` : ""
   ].filter(Boolean).join(", ");
 }
 function hasCueTurnSettingsPatch(patch) {
-  return !!patch && (patch.tier !== void 0 || patch.model !== void 0 || patch.effort !== void 0);
+  return !!patch && (patch.tier !== void 0 || patch.model !== void 0 || patch.effort !== void 0 || patch.serviceTier !== void 0);
 }
 function applyCueTurnSettingsPatch(target, patch) {
   const model = typeof patch.model === "string" ? patch.model.trim() : patch.model;
@@ -128844,7 +128952,8 @@ function applyCueTurnSettingsPatch(target, patch) {
     return `effort must be one of: ${TIER_LEVELS.join(", ")}`;
   }
   if (model === "") return "model needs a model id";
-  const setsAny = !!patch.tier || !!model || !!patch.effort;
+  const speed = cliMainModule("security/guardian/codex-service-tier").normalizeCodexServiceTier(patch.serviceTier);
+  const setsAny = !!patch.tier || !!model || !!patch.effort || !!speed;
   if (setsAny && (target.action === "command" || target.action === "notify")) {
     return `a model, tier, or effort applies to agent runs, not to an action "${String(target.action)}" subscription`;
   }
@@ -128866,6 +128975,8 @@ function applyCueTurnSettingsPatch(target, patch) {
     if (patch.effort === null) delete target.effort;
     else target.effort = patch.effort;
   }
+  if (speed) target.serviceTier = speed;
+  else if (patch.serviceTier === null || patch.serviceTier === "") delete target.serviceTier;
   return null;
 }
 function parseCueTurnSettingsInput(input) {
@@ -128885,7 +128996,7 @@ function parseCueTurnSettingsInput(input) {
   if (tier2 && model) {
     return { ok: false, error: "pass --tier or --model, not both", code: "TIER_AND_MODEL" };
   }
-  return { ok: true, settings: cueTurnSettingsOf({ tier: tier2, model, effort }) ?? {} };
+  return { ok: true, settings: cueTurnSettingsOf({ tier: tier2, model, effort, serviceTier: input.serviceTier }) ?? {} };
 }
 
 // src/cli/commands/cue-list.ts
@@ -132677,6 +132788,7 @@ function normalizeSubscription(sub, projectRoot) {
     tier: asTierLevel(sub.tier),
     model: typeof sub.model === "string" && sub.model.trim() ? sub.model.trim() : void 0,
     effort: asTierLevel(sub.effort),
+    serviceTier: normalizeCliServiceTier(sub.serviceTier),
     cli_output: typeof sub.cli_output === "object" && sub.cli_output !== null && typeof sub.cli_output.target === "string" && sub.cli_output.target.trim() !== "" ? { target: String(sub.cli_output.target).trim() } : void 0,
     // Passthrough the per-pipeline color so the renderer can round-trip
     // it through `cue:getGraphData`. Only hex strings of the form
@@ -132970,7 +133082,7 @@ function validateTurnSettings(subRecord, prefix, errors) {
   if (subRecord.tier !== void 0 && subRecord.model !== void 0) {
     errors.push(`${prefix}: set "tier" or "model", not both`);
   }
-  const hasAny = subRecord.tier !== void 0 || subRecord.model !== void 0 || subRecord.effort !== void 0;
+  const hasAny = subRecord.tier !== void 0 || subRecord.model !== void 0 || subRecord.effort !== void 0 || !!normalizeCliServiceTier(subRecord.serviceTier);
   if (hasAny && (subRecord.action === "command" || subRecord.action === "notify")) {
     errors.push(
       `${prefix}: "tier", "model", and "effort" apply to agent runs and are not supported when action is "${subRecord.action}"`
@@ -134353,13 +134465,13 @@ async function runCreate(options) {
   }
   const turnInput = parseCueTurnSettingsInput(options);
   if (!turnInput.ok) errorOut(turnInput.error, options, turnInput.code);
-  const { tier: tier2, model, effort } = turnInput.settings;
-  if ((tier2 || model || effort) && !hasPrompt) {
-    errorOut("--tier, --model, and --effort need --prompt", options, "MODEL_WITHOUT_PROMPT");
+  const { tier: tier2, model, effort, serviceTier } = turnInput.settings;
+  if ((tier2 || model || effort || serviceTier) && !hasPrompt) {
+    errorOut("--tier, --model, --effort, and --service-tier need --prompt", options, "MODEL_WITHOUT_PROMPT");
   }
-  if ((tier2 || model || effort) && tabId) {
+  if ((tier2 || model || effort || serviceTier) && tabId) {
     errorOut(
-      "--tier, --model, and --effort do not apply with --tab or --here: the prompt runs on that tab's own model",
+      "--tier, --model, --effort, and --service-tier do not apply with --tab or --here: the prompt runs on that tab's own model",
       options,
       "MODEL_WITH_TAB"
     );
@@ -134397,6 +134509,7 @@ async function runCreate(options) {
     tier: tier2,
     model,
     effort,
+    serviceTier,
     tabId
   };
   let names;
@@ -134433,7 +134546,7 @@ async function runCreate(options) {
   }
   const quoted = names.map((n2) => `'${n2}'`).join(", ");
   const noun = names.length === 1 ? "task" : "tasks";
-  const modelLabel = formatCueTurnSettings({ tier: tier2, model, effort });
+  const modelLabel = formatCueTurnSettings({ tier: tier2, model, effort, serviceTier });
   const modelNote = modelLabel ? ` (${modelLabel})` : "";
   const tabNote = tabId ? `, into tab ${tabId}` : "";
   console.log(
@@ -134471,6 +134584,7 @@ function buildPatch(options) {
     patch.model = null;
   }
   if (options.clearEffort) patch.effort = null;
+  if (options.serviceTier === "") patch.serviceTier = null;
   return patch;
 }
 function resolveSubscription2(name, options, printWarnings = true) {
@@ -134514,11 +134628,12 @@ ${list2}`,
 function report2(match2, options, changed) {
   const { agent: agent2, subscription, turnSettings } = match2;
   const agentName = agent2.name || getAgentDisplayName(agent2.toolType);
+  const baseline = cliRunSelection(agent2);
   const resolved = resolveCueTurnSettings(
     agent2.toolType,
     turnSettings,
-    agent2.customModel,
-    agent2.customEffort
+    baseline.model, baseline.effort,
+    agent2.customServiceTier, baseline.scope
   );
   if (options.json) {
     console.log(
@@ -134533,6 +134648,8 @@ function report2(match2, options, changed) {
         effort: turnSettings.effort ?? "",
         resolved_model: resolved.model ?? "",
         resolved_effort: resolved.effort ?? "",
+        service_tier: turnSettings.serviceTier ?? "",
+        resolved_service_tier: resolved.serviceTier ?? "",
         warnings: resolved.warnings
       })
     );
@@ -137845,6 +137962,10 @@ var AGENT_CONFIG_METADATA = {
   },
   reasoningEffort: {
     description: "Reasoning effort level for agents that support it (low, medium, high).",
+    type: "string"
+  },
+  serviceTier: {
+    description: "Codex speed (default, priority, ultrafast); empty inherits Codex settings.",
     type: "string"
   },
   reasoningSummary: {
@@ -147069,6 +147190,9 @@ program2.command("playbook <playbook-id>").description("Run a playbook").option(
   "--model <model>",
   "Model to use for this run only, overriding the agent's configured default"
 ).option(
+  "--service-tier <speed>",
+  "Codex speed for this run (default, priority or ultrafast on supported models)"
+).option(
   "--effort <effort>",
   "Reasoning effort for this run only, overriding the agent's configured default"
 ).option(
@@ -147085,6 +147209,9 @@ program2.command("goal-run <agent-id> <goal>").description("Launch a Goal-Driven
   "--model <model>",
   "Model to use for this run only, overriding the agent's configured default"
 ).option(
+  "--service-tier <speed>",
+  "Codex speed for this run (default, priority or ultrafast on supported models)"
+).option(
   "--effort <effort>",
   "Reasoning effort for this run only, overriding the agent's configured default"
 ).action(async (agentId, goal, options) => {
@@ -147097,6 +147224,9 @@ program2.command("run-doc <docs...>").description("Run one or more Auto Run docu
 ).option("-p, --prompt <text>", "Custom prompt for the run (defaults to the Auto Run prompt)").option("--loop", "Enable looping").option("--max-loops <n>", "Maximum loop count (implies --loop)").option("--reset-on-completion", "Enable reset-on-completion for all documents").option("--dry-run", "Show what would be executed without running").option("--no-history", "Do not write history entries").option("--json", "Output as JSON lines (for scripting)").option("--debug", "Show detailed debug output for troubleshooting").option("--verbose", "Show full prompt sent to agent on each iteration").option("--no-synopsis", "Skip synopsis generation after each task (reduces overhead)").option("--wait", "Wait for agent to become available if busy").option(
   "--model <model>",
   "Model to use for this run only, overriding the agent's configured default"
+).option(
+  "--service-tier <speed>",
+  "Codex speed for this run (default, priority or ultrafast on supported models)"
 ).option(
   "--effort <effort>",
   "Reasoning effort for this run only, overriding the agent's configured default"
@@ -147279,6 +147409,9 @@ program2.command("auto-run <docs...>").description("Configure and optionally lau
   "--model <model>",
   "Model to use for this run only, overriding the agent's configured default"
 ).option(
+  "--service-tier <speed>",
+  "Codex speed for this run (default, priority or ultrafast on supported models)"
+).option(
   "--effort <effort>",
   "Reasoning effort for this run only, overriding the agent's configured default"
 ).option(
@@ -147324,7 +147457,7 @@ cue.command("trigger <subscription-name>").description("Manually trigger a Cue s
 cue.command("list").description("List all Cue subscriptions across agents").option("--json", "Output as JSON (for scripting)").action(cueList);
 cue.command("model <subscription-name>").description(
   "Show or set the model tier, exact model, and effort a Cue subscription runs at (no setting flag = show)"
-).option("-a, --agent <id-or-name>", "Scope to one agent (required when the name exists on two)").option("--tier <level>", "Model tier: low, medium, high (mapped per provider)").option("--model <id>", "Exact model id (instead of --tier)").option("--effort <level>", "Effort: low, medium, high (mapped per provider)").option("--clear-model", "Remove the tier / model and use the agent's own model").option("--clear-effort", "Remove the effort and use the agent's own effort").option("--json", "Output as JSON (for scripting)").action(cueModel);
+).option("-a, --agent <id-or-name>", "Scope to one agent (required when the name exists on two)").option("--tier <level>", "Model tier: low, medium, high (mapped per provider)").option("--model <id>", "Exact model id (instead of --tier)").option("--effort <level>", "Effort: low, medium, high (mapped per provider)").option("--service-tier <speed>", "Codex speed for the subscription (empty clears)").option("--clear-model", "Remove the tier / model and use the agent's own model").option("--clear-effort", "Remove the effort and use the agent's own effort").option("--json", "Output as JSON (for scripting)").action(cueModel);
 cue.command("enable <subscription>").description("Turn a Cue subscription on (name, or the full id from `cue list --json`)").option("-a, --agent <id>", "Disambiguate a name several agents share").option("--json", "Output as JSON (for scripting)").action(cueEnable);
 cue.command("disable <subscription>").description("Turn a Cue subscription off without deleting it").option("-a, --agent <id>", "Disambiguate a name several agents share").option("--json", "Output as JSON (for scripting)").action(cueDisable);
 cue.command("activity").description("Show recent Cue runs, newest first").option("-a, --agent <id>", "Only runs for this agent").option("-n, --limit <n>", "How many runs to show (default 20)").option("--json", "Output as JSON (for scripting)").action(cueActivity);
@@ -147337,7 +147470,7 @@ cue.command("schedule").description("Create a scheduled task (or --list / --canc
 ).option("--notify", "Show a toast notification when the task fires").option("--sticky", "Make the notify toast sticky (requires --notify)").option("-m, --message <text>", "Body for the notify toast (defaults to label/prompt)").option("-n, --name <name>", "Custom subscription name (auto-generated when omitted)").option("-l, --label <text>", "Human-readable label (defaults to truncated prompt)").option("--pipeline <name>", "Pipeline name (default: Tasks)").option("--grace-minutes <n>", "Override the default 360-minute grace window").option(
   "--tier <level>",
   "Model tier for the prompt run: low, medium, high (mapped per provider)"
-).option("--model <id>", "Exact model id for the prompt run (instead of --tier)").option("--effort <level>", "Effort for the prompt run: low, medium, high (mapped per provider)").option(
+).option("--service-tier <speed>", "Codex speed for the prompt run").option("--model <id>", "Exact model id for the prompt run (instead of --tier)").option("--effort <level>", "Effort for the prompt run: low, medium, high (mapped per provider)").option(
   "--keep-on-failure",
   "Keep the subscription on a failed/timed-out run (default: self-destructs on both success and failure)"
 ).option("--json", "Output as JSON (for scripting)").action(cueSchedule);

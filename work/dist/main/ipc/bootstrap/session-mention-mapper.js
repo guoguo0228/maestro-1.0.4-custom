@@ -33,6 +33,7 @@ function mapSessionsForMentions(sessions, getSshRemoteByIdFn, processManager) {
             customEnvVars: s.customEnvVars,
             customModel: s.customModel,
             customEffort: s.customEffort,
+            customServiceTier: s.customServiceTier,
             // Claude token-source selection, so group chat participants honor
             // the same maestro-p TUI / API / dynamic choice as their agent.
             enableMaestroP: s.enableMaestroP,

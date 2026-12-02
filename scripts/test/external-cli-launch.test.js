@@ -46,7 +46,7 @@ function buildReleaseLayout(root) {
   return resources;
 }
 
-function writeSession(dataDir, cwd, customPath) {
+function writeSession(dataDir, cwd, customPath, settings = {}) {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'maestro-sessions.json'), JSON.stringify({
     activeSessionId: 'synthetic-session',
@@ -58,12 +58,13 @@ function writeSession(dataDir, cwd, customPath) {
       permissionMode: 'standard',
       customPath,
       additionalDirectories: [],
+      ...settings,
     }],
   }, null, 2));
 }
 
-function runSend(resources, root, dataDir, preload) {
-  const env = { ...process.env, MAESTRO_USER_DATA: dataDir };
+function runSend(resources, root, dataDir, preload, isolatedEnv) {
+  const env = isolatedEnv ?? { ...process.env, MAESTRO_USER_DATA: dataDir };
   delete env.MAESTRO_SECURITY_GUARDIAN;
   const args = preload ? ['--require', preload] : [];
   args.push(path.join(resources, 'maestro-cli.js'), 'send', 'synthetic-session', 'hello', '--no-system-prompt');
@@ -92,7 +93,7 @@ test('send rejects Maestro user data as a local cwd before provider discovery', 
 
 // Only the OS process launch is substituted. The CLI still resolves the custom
 // binary, builds the provider arguments, parses its output and returns the result.
-function offlineProvider(root) {
+function offlineProvider(root, agent = 'claude-code') {
   const provider = path.join(root, 'offline-provider.cjs');
   const bridge = path.join(root, 'provider-bridge.cjs');
   const log = path.join(root, 'dispatch.jsonl');
@@ -100,7 +101,11 @@ function offlineProvider(root) {
     "const fs = require('node:fs');",
     'const record = { cwd: process.cwd(), args: process.argv.slice(2) };',
     'fs.appendFileSync(' + JSON.stringify(log) + ', JSON.stringify(record) + "\\n");',
-    'console.log(JSON.stringify({ type: "result", result: "offline fixture completed" }));',
+    agent === 'codex'
+      ? 'console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "offline fixture completed" } })); console.log(JSON.stringify({ type: "turn.completed", usage: {} }));'
+      : agent === 'antigravity'
+        ? 'console.log(JSON.stringify({ event: "result", result: {response: "offline fixture completed"} }));'
+        : 'console.log(JSON.stringify({ type: "result", result: "offline fixture completed" }));',
   ].join('\n'), { mode: 0o755 });
   fs.writeFileSync(bridge, [
     "const cp = require('node:child_process');",
@@ -142,3 +147,40 @@ for (const [layout, createLayout] of [
     assert.ok(!call.args.includes('--dangerously-skip-permissions'));
   });
 }
+
+test('staged Codex send uses its bundled catalog and applies the session speed only once', (t) => {
+  const root = tempDir(t);
+  const resources = stage({ source: WORK, out: path.join(root, 'staged') }).resources;
+  const dataDir = path.join(root, 'userdata');
+  const cwd = path.join(root, 'project');
+  const home = path.join(root, 'codex');
+  fs.mkdirSync(cwd);
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(home, 'models_cache.json'), JSON.stringify({
+    models: [{ slug: 'fixture', service_tiers: [{ id: 'ultrafast' }] }],
+  }));
+  const fixture = offlineProvider(root, 'codex');
+  writeSession(dataDir, cwd, fixture.provider, {
+    toolType: 'codex', customModel: 'fixture', customServiceTier: 'ultrafast',
+    customArgs: '-c service_tier="fast" --config=service_tier=default',
+    customEnvVars: { CODEX_HOME: home },
+  });
+  const env = { PATH: path.dirname(process.execPath), MAESTRO_USER_DATA: dataDir, CODEX_HOME: home };
+  for (const key of ['SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT']) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'ProgramFiles', 'TMP', 'TEMP']) {
+    env[key] = path.join(root, key);
+    fs.mkdirSync(env[key]);
+  }
+  const result = runSend(resources, root, dataDir, fixture.bridge, env);
+  assert.equal(result.status, 0, result.stdout + '\n' + result.stderr);
+  const calls = fs.readFileSync(fixture.log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(calls.length, 1);
+  const argv = calls[0].args;
+  const index = argv.indexOf('service_tier="ultrafast"');
+  assert.ok(index > 0);
+  assert.equal(argv[index - 1], '-c');
+  assert.deepEqual(argv.filter(arg => arg.includes('service_tier')), ['service_tier="ultrafast"']);
+  assert.deepEqual(argv.slice(-2), ['--', '-']);
+});

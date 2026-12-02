@@ -53,6 +53,7 @@ function fixture(id, mode, userDataDir = dataDir) {
         synopsisWriterGate: { awaitSynopsisWriters: async () => ({waitedFor:[]}) },
         constants: {REGEX_AI_SUFFIX:/-ai-.+$/},
         runtime: require(path.join(main,'security/runtime')), security: require(path.join(main,'security')),
+        'antigravity-model-selection': require(path.join(main,'security/guardian/antigravity-model-selection')),
         agents: {...definitions,...capabilities}, 'agent-args':require(path.join(main,'utils/agent-args')),
         'resolve-claude-spawn-context': {findOwningSessionRecord:()=>undefined,
             resolveClaudeSpawnContext: async () => ({baseSessionId:'target', claudeResolvedMode:'api', isClaudeCode:id === 'claude-code'})},
@@ -170,6 +171,7 @@ function nativeCliPlanner(profileDir) {
     const source = fs.readFileSync(path.join(main, '../cli/maestro-cli.js'),'utf8');
     const fn = source.match(/^async function prepareCliAgentLaunch\([^\n]*\) \{[\s\S]*?^\}/m)[0];
     return vm.runInNewContext(fn+'; prepareCliAgentLaunch', {process,console,
+        cliAntigravitySelection:()=>require(path.join(main,'security/guardian/antigravity-model-selection')),
         cliMainModule:id=>id==='security'?api:host, getConfigDir:()=>profileDir,
         getAgentCapabilities:id=>require(path.join(main,'agents/capabilities')).getAgentCapabilities(id),
         readAgentConfig:()=>({}),applyAgentConfigOverrides:host.applyAgentConfigOverrides});

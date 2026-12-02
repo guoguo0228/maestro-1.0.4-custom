@@ -24,13 +24,14 @@ exports.resolveTurnSettings = resolveTurnSettings;
 exports.describeTurnSettings = describeTurnSettings;
 const effortRejection_1 = require("./effortRejection");
 const modelTiers_1 = require("./modelTiers");
+const { normalizeCodexServiceTier } = require("../main/security/guardian/codex-service-tier");
 /**
  * Resolve one task's model and effort.
  *
  * `agentModel` / `agentEffort` are the agent's own configured values, used
  * whenever the document is silent or the provider cannot act on the hint.
  */
-function resolveTurnSettings(toolType, hint, agentModel, agentEffort) {
+function resolveTurnSettings(toolType, hint, agentModel, agentEffort, agentServiceTier, catalogScope) {
     const notes = [];
     const warnings = [];
     let model = agentModel;
@@ -56,8 +57,13 @@ function resolveTurnSettings(toolType, hint, agentModel, agentEffort) {
     if (hint?.effort && hint.effort !== 'default') {
         const effortValue = (0, modelTiers_1.resolveEffortLevel)(toolType, hint.effort);
         if (effortValue) {
-            effort = effortValue;
-            notes.push(`effort="${hint.effort}" (${hint.scopes?.effort ?? 'document'}) -> ${effortValue}`);
+            const target = toolType === 'antigravity'
+                ? require('../main/security/guardian/antigravity-model-selection').applyTurnEffort(model, effortValue, catalogScope)
+                : { model, effort: effortValue };
+            model = target.model;
+            effort = target.effort;
+            if (target.warning) warnings.push(target.warning);
+            else notes.push(`effort="${hint.effort}" (${hint.scopes?.effort ?? 'document'}) -> ${effort ?? model}`);
         }
         else {
             // A level the provider refused earlier in this process is a different
@@ -71,7 +77,16 @@ function resolveTurnSettings(toolType, hint, agentModel, agentEffort) {
                     : `${toolType} has no effort setting, so effort="${hint.effort}" was ignored.`);
         }
     }
-    return { model, effort, notes, warnings };
+    const resolved = { model, effort, notes, warnings };
+    if (toolType === 'codex') {
+        const requested = normalizeCodexServiceTier(hint?.serviceTier);
+        const speed = requested ?? normalizeCodexServiceTier(agentServiceTier);
+        if (speed)
+            resolved.serviceTier = speed;
+        if (requested)
+            notes.push(`serviceTier="${requested}" (${hint.scopes?.serviceTier ?? 'document'})`);
+    }
+    return resolved;
 }
 /**
  * One-line summary of a resolution, for a log line or a History entry.

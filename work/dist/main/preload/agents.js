@@ -110,6 +110,8 @@ function createAgentsApi() {
          * (e.g., OpenCode with Ollama)
          */
         getModels: (agentId, forceRefresh, sshRemoteId) => electron_1.ipcRenderer.invoke('agents:getModels', agentId, forceRefresh, sshRemoteId),
+        getAntigravityModelCatalog: (forceRefresh = false, sshRemoteId) => electron_1.ipcRenderer.invoke("agents:getAntigravityModelCatalog", forceRefresh, sshRemoteId),
+        getModelCapabilities: (agentId, customPath, sshRemoteId) => electron_1.ipcRenderer.invoke('agents:getModelCapabilities', agentId, customPath, sshRemoteId),
         /**
          * Subscribe to forced model discoveries from ANY surface (Settings, a
          * picker's refresh button, `maestro-cli models --refresh`). The payload

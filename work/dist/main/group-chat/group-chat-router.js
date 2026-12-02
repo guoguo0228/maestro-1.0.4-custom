@@ -233,7 +233,9 @@ async function spawnRoomAgent(groupChatId, roomSettings, sourceSession, config) 
             headlessTimeoutMs: Math.min(3600000, config.maxWaitSeconds * 1000),
             overrides: {
                 roomModelSettings: roomSettings, agentConfigValues: config.agentConfigValues,
+                antigravityRemoteId: isSshEnabled ? config.sshRemoteConfig?.remoteId : undefined,
                 sessionCustomModel: sourceSession?.customModel, sessionCustomEffort: sourceSession?.customEffort,
+                sessionCustomServiceTier: sourceSession?.customServiceTier, isSshEnabled,
                 sessionCustomArgs: sourceSession?.customArgs,
                 sessionCustomEnvVars: sessionEnv,
             },

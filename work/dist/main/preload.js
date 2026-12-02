@@ -977,7 +977,7 @@ function createGroupChatApi() {
     addParticipantsByAgentIds: (id, sources) => import_electron14.ipcRenderer.invoke("groupChat:addParticipantsByAgentIds", id, sources),
     addParticipant: (id, name, agentId, cwd) => import_electron14.ipcRenderer.invoke("groupChat:addParticipant", id, name, agentId, cwd),
     sendToParticipant: (id, name, message, images) => import_electron14.ipcRenderer.invoke("groupChat:sendToParticipant", id, name, message, images),
-    setParticipantModelSettings: (id, name, sessionId, model, effort) => import_electron14.ipcRenderer.invoke("groupChat:setParticipantModelSettings", id, name, sessionId, model, effort),
+    setParticipantModelSettings: (id, name, sessionId, model, effort, serviceTier) => import_electron14.ipcRenderer.invoke("groupChat:setParticipantModelSettings", id, name, sessionId, model, effort, ...(serviceTier === undefined ? [] : [serviceTier])),
     removeParticipant: (id, name) => import_electron14.ipcRenderer.invoke("groupChat:removeParticipant", id, name),
     resetParticipantContext: (id, name, cwd) => import_electron14.ipcRenderer.invoke("groupChat:resetParticipantContext", id, name, cwd),
     // History
@@ -3734,6 +3734,8 @@ function createAgentsApi() {
      * (e.g., OpenCode with Ollama)
      */
     getModels: (agentId, forceRefresh, sshRemoteId) => import_electron44.ipcRenderer.invoke("agents:getModels", agentId, forceRefresh, sshRemoteId),
+    getAntigravityModelCatalog: (forceRefresh = false, sshRemoteId) => import_electron44.ipcRenderer.invoke("agents:getAntigravityModelCatalog", forceRefresh, sshRemoteId),
+    getModelCapabilities: (agentId, customPath, sshRemoteId) => import_electron44.ipcRenderer.invoke("agents:getModelCapabilities", agentId, customPath, sshRemoteId),
     /**
      * Subscribe to forced model discoveries from ANY surface (Settings, a
      * picker's refresh button, `maestro-cli models --refresh`). The payload

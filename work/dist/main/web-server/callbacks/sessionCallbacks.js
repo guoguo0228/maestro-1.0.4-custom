@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+const { normalizeCodexServiceTier } = require("../../security/guardian/codex-service-tier");
 exports.registerSessionCallbacks = registerSessionCallbacks;
 const types_1 = require("../../../shared/types");
 const cli_activity_1 = require("../../../shared/cli-activity");
@@ -150,6 +151,7 @@ function registerSessionCallbacks(server, deps) {
                     // agent's model/effort or the global enter-to-send setting.
                     model: typeof tab.customModel === 'string' ? tab.customModel : null,
                     effort: typeof tab.customEffort === 'string' ? tab.customEffort : null,
+                    ...(s.toolType === 'codex' ? { serviceTier: normalizeCodexServiceTier(tab.customServiceTier) ?? null } : {}),
                     enterToSend: typeof tab.enterToSend === 'boolean' ? tab.enterToSend : null,
                 });
             }

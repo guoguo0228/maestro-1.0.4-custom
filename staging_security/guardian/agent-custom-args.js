@@ -43,6 +43,7 @@ const valuesByAgent = {
 };
 // Codex -c is a general TOML override, including hooks, permissions and MCP
 // definitions. Pass model/UI preferences supported by Maestro as raw tokens.
+const { parseTierValue } = require('./codex-service-tier');
 const modelConfig = new Set([
     'model', 'model_reasoning_effort', 'model_reasoning_summary', 'model_verbosity',
     'model_context_window', 'model_auto_compact_token_limit', 'model_supports_reasoning_summaries',
@@ -67,7 +68,9 @@ function tokenize(customArgs) {
 function configAllowed(assignment) {
     if (!assignment || /[\r\n]/.test(assignment)) return false;
     const separator = assignment.indexOf('=');
-    return separator > 0 && modelConfig.has(assignment.slice(0, separator).trim());
+    if (separator <= 0) return false;
+    const key = assignment.slice(0, separator).trim();
+    return key === 'service_tier' ? Boolean(parseTierValue(assignment.slice(separator + 1))) : modelConfig.has(key);
 }
 
 function stripConflictingSecurityCustomArgs(agentId, permissionMode, customArgs) {
@@ -158,4 +161,41 @@ function stripConflictingSecurityCustomArgs(agentId, permissionMode, customArgs)
     return kept;
 }
 
-module.exports = {stripConflictingSecurityCustomArgs};
+// For providers that select a model on argv, compare every selector before adding
+// any resume ID or prompt. Conflicting handwritten selectors cannot change the
+// model named in the host's confirmation.
+function matchesModelArgs(id, args, expected, allowAbsent = false) {
+    let found = false;
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        let value;
+        if (arg === '--model' || (id === 'codex' && arg === '-m') || (id === 'antigravity' && arg === '-model')) {
+            value = args[++i];
+        } else if (arg.startsWith('--model=') || (id === 'antigravity' && arg.startsWith('-model='))) {
+            value = arg.slice(arg.indexOf('=') + 1);
+        } else if (id === 'codex' && arg.startsWith('-m') && arg.length > 2) {
+            value = arg.slice(2).replace(/^=/, '');
+        } else if (id === 'codex' && (arg === '--config' || arg.startsWith('--config=') || arg.startsWith('-c'))) {
+            const assignment = arg === '-c' || arg === '--config' ? args[++i] : arg.replace(/^(?:--config=|-c=?)/, '');
+            const match = /^(?:model|"model"|'model')\s*=\s*(.*)$/.exec(assignment?.trim() || '');
+            if (!match) continue;
+            value = match[1].trim().replace(/^(["'])([^"'\\]*)\1$/, '$2');
+        } else continue;
+        if (typeof value !== 'string' || value !== expected) return false;
+        found = true;
+    }
+    return found || expected === null || allowAbsent;
+}
+
+// A custom model flag can override the model whose catalog entry allowed ultrafast.
+function filterUnverifiedUltrafast(args, overrides) {
+    const assignment = 'service_tier="ultrafast"';
+    if (!args.includes(assignment)) return args;
+    const model = overrides.roomModelSettings?.customModel || overrides.sessionCustomModel || overrides.agentConfigValues?.model;
+    if (model && matchesModelArgs('codex', args, model, true)) return args;
+    return args.filter((arg, i) =>
+        !(arg === '-c' && args[i + 1] === assignment) &&
+        !(arg === assignment && args[i - 1] === '-c'));
+}
+
+module.exports = {stripConflictingSecurityCustomArgs, matchesModelArgs, filterUnverifiedUltrafast};

@@ -67,6 +67,7 @@ const jsonUtils_1 = require("../../shared/jsonUtils");
 const capability_snapshot_1 = require("./capability-snapshot");
 const omp_model_catalog_1 = require("./omp-model-catalog");
 const agentEnvironment_1 = require("../../shared/agentEnvironment");
+const { readVisibleCodexModels, getCodexModelCapabilities } = require('../security/guardian/codex-model-catalog');
 const LOG_CONTEXT = 'AgentDetector';
 const MODELS_DEV_API_URL = 'https://models.dev/api.json';
 const MODELS_DEV_FETCH_TIMEOUT_MS = 3000;
@@ -306,6 +307,7 @@ class AgentDetector {
      * Set custom paths for agents (from user configuration)
      */
     setCustomPaths(paths) {
+        if (this.customPaths.antigravity !== paths.antigravity) this.antigravityCatalog?.clear(null);
         this.customPaths = paths;
         // Clear cache when custom paths change
         this.cachedAgents = null;
@@ -492,6 +494,10 @@ class AgentDetector {
         const agents = await this.detectAgents();
         return agents.find((a) => a.id === agentId) || null;
     }
+    // The executable override selects a binary. The model catalog belongs to CODEX_HOME.
+    getModelCapabilities(agentId, _customPath, sshRemoteId) {
+        return getCodexModelCapabilities(agentId, { sshRemoteId });
+    }
     /**
      * Clear the cache (useful if PATH changes)
      */
@@ -502,6 +508,7 @@ class AgentDetector {
      * Clear the model cache for a specific agent or all agents
      */
     clearModelCache(agentId) {
+        if (!agentId || agentId === "antigravity") this.antigravityCatalog?.clear(null);
         if (agentId) {
             this.modelCache.delete(agentId);
             // Also clear config option caches for this agent
@@ -524,7 +531,18 @@ class AgentDetector {
      * @param forceRefresh - If true, bypass cache and fetch fresh model list
      * @returns Array of model names, or empty array if agent doesn't support model discovery
      */
+    async discoverAntigravityModelCatalog(forceRefresh = false) {
+        this.antigravityCatalog ??= new antigravity_models_1.AntigravityCatalogCache(this.modelCacheTtlMs);
+        return this.antigravityCatalog.read(null, async () => {
+            const agent = await this.getAgent("antigravity");
+            if (!agent?.available || !agent.capabilities.supportsModelSelection) return "";
+            const result = await (0, execFile_1.execFileNoThrow)(agent.path || agent.command, ["models"], undefined,
+                { env: (0, path_prober_1.getExpandedEnv)(), timeout: 30000 });
+            return result.exitCode === 0 ? result.stdout : "";
+        }, forceRefresh);
+    }
     async discoverModels(agentId, forceRefresh = false) {
+        if (agentId === "antigravity") return (await this.discoverAntigravityModelCatalog(forceRefresh)).models;
         const agent = await this.getAgent(agentId);
         if (!agent || !agent.available) {
             logger_1.logger.warn(`Cannot discover models: agent ${agentId} not available`, LOG_CONTEXT);
@@ -545,7 +563,7 @@ class AgentDetector {
         }
         // Run agent-specific model discovery command
         const models = await this.runModelDiscovery(agentId, agent);
-        if ((agentId === 'antigravity' || agentId === 'deepseek-harness') && models.length === 0) {
+        if (agentId === 'deepseek-harness' && models.length === 0) {
             return this.modelCache.get(agentId)?.models ?? [];
         }
         // A transient `omp models --json` failure returns an empty list. Don't cache
@@ -581,10 +599,6 @@ class AgentDetector {
                             this.configOptionCache.set('deepseek-harness:effort', { options, timestamp });
                     }
                     return rows.map(r => r.id);
-                }
-                case 'antigravity': {
-                    const result = await (0, execFile_1.execFileNoThrow)(command, ['models'], undefined, { env, timeout: 30000 });
-                    return result.exitCode === 0 ? (0, antigravity_models_1.parseAntigravityModels)(result.stdout) : [];
                 }
                 case 'claude-code': {
                     // Claude Code: no CLI listing command, so the list is assembled from
@@ -625,25 +639,7 @@ class AgentDetector {
                     return models;
                 }
                 case 'codex': {
-                    // Codex: read ~/.codex/models_cache.json maintained by the Codex CLI.
-                    // Contains the full list of available models with metadata.
-                    try {
-                        const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-                        const cachePath = path.join(codexHome, 'models_cache.json');
-                        const cacheContent = fs.readFileSync(cachePath, 'utf8');
-                        const cache = (0, jsonUtils_1.parseJsonWithBom)(cacheContent);
-                        if (Array.isArray(cache.models)) {
-                            const models = cache.models
-                                .filter((m) => typeof m.slug === 'string' && m.visibility !== 'hide')
-                                .map((m) => m.slug);
-                            logger_1.logger.info(`Discovered ${models.length} models for ${agentId} from models_cache.json`, LOG_CONTEXT, { models });
-                            return models;
-                        }
-                    }
-                    catch {
-                        logger_1.logger.debug('Could not read Codex models_cache.json for model discovery', LOG_CONTEXT);
-                    }
-                    return [];
+                    return (readVisibleCodexModels() || []).map(model => model.slug);
                 }
                 case 'opencode': {
                     // OpenCode: merge models from two sources:
@@ -905,16 +901,11 @@ class AgentDetector {
                     if (optionKey === 'reasoningEffort') {
                         // Codex: read reasoning levels from ~/.codex/models_cache.json
                         try {
-                            const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-                            const cachePath = path.join(codexHome, 'models_cache.json');
-                            const cacheContent = fs.readFileSync(cachePath, 'utf8');
-                            const cache = (0, jsonUtils_1.parseJsonWithBom)(cacheContent);
-                            if (Array.isArray(cache.models)) {
+                            const models = readVisibleCodexModels();
+                            if (models) {
                                 // Collect union of all reasoning levels across visible models
                                 const levelSet = new Set();
-                                for (const model of cache.models) {
-                                    if (model.visibility === 'hide')
-                                        continue;
+                                for (const model of models) {
                                     for (const rl of model.supported_reasoning_levels || []) {
                                         if (rl.effort)
                                             levelSet.add(rl.effort);

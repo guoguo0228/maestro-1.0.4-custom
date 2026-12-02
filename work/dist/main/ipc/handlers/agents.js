@@ -1125,6 +1125,15 @@ function registerAgentsHandlers(deps) {
             getSshRemote: (id) => getSshRemoteById(settingsStore, id),
         }, { agentId, forceRefresh: forceRefresh ?? false, sshRemoteId });
     }));
+    electron_1.ipcMain.handle('agents:getAntigravityModelCatalog', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('getAntigravityModelCatalog'), async (forceRefresh, sshRemoteId) =>
+        (0, model_discovery_1.discoverAntigravityModelCatalog)({
+            getAgentDetector: () => (0, ipcHandler_1.requireDependency)(getAgentDetector, 'Agent detector'),
+            getSshRemote: id => getSshRemoteById(settingsStore, id),
+        }, forceRefresh === true, sshRemoteId)));
+    electron_1.ipcMain.handle('agents:getModelCapabilities', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('getModelCapabilities'), async (agentId, customPath, sshRemoteId) => {
+        const agentDetector = (0, ipcHandler_1.requireDependency)(getAgentDetector, 'Agent detector');
+        return agentDetector.getModelCapabilities(agentId, customPath, sshRemoteId);
+    }));
     // Discover available values for a dynamic select config option
     electron_1.ipcMain.handle('agents:getConfigOptions', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('getConfigOptions'), async (agentId, optionKey, forceRefresh) => {
         const agentDetector = (0, ipcHandler_1.requireDependency)(getAgentDetector, 'Agent detector');

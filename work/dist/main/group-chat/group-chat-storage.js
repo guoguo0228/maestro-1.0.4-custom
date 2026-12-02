@@ -72,6 +72,7 @@ const uuid_1 = require("uuid");
 const capabilities_1 = require("../agents/capabilities");
 const logger_1 = require("../utils/logger");
 const atomic_json_store_1 = require("../utils/atomic-json-store");
+const { normalizeCodexServiceTier } = require("../security/guardian/codex-service-tier");
 // ---------------------------------------------------------------------------
 // Write serialization & atomic file I/O
 // ---------------------------------------------------------------------------
@@ -154,6 +155,15 @@ function sanitizeChatName(name) {
         .trim()
         .slice(0, 255) || 'Untitled Chat'); // Limit length, fallback if empty
 }
+// Older clients replace moderatorConfig without sending a speed field. Preserve
+// the stored tier for that moderator while still allowing an explicit clear.
+function moderatorConfigWithServiceTier(agentId, config, previousTier) {
+    if (!config) return config;
+    const { customServiceTier, ...rest } = config;
+    if (agentId !== 'codex' || customServiceTier === '' || customServiceTier === null) return rest;
+    const tier = normalizeCodexServiceTier(customServiceTier) ?? normalizeCodexServiceTier(previousTier);
+    return tier ? { ...rest, customServiceTier: tier } : rest;
+}
 /**
  * Resolve the per-room moderator write policy. The explicit argument wins,
  * then the legacy moderatorConfig location, then the safe default (false).
@@ -202,7 +212,7 @@ async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireI
         updatedAt: now,
         moderatorAgentId,
         moderatorSessionId: '', // Will be set when moderator is spawned
-        moderatorConfig,
+        moderatorConfig: moderatorConfigWithServiceTier(moderatorAgentId, moderatorConfig),
         workspacePath: workspace,
         participants: [],
         logPath,
@@ -348,6 +358,16 @@ function updateGroupChat(id, updates) {
             ...(updates.name !== undefined ? { name: sanitizeChatName(updates.name) } : {}),
             updatedAt: Date.now(),
         };
+        const moderatorChanged = updated.moderatorAgentId !== chat.moderatorAgentId;
+        if (moderatorChanged || 'moderatorConfig' in updates) {
+            const config = updated.moderatorConfig;
+            // A change of provider may reuse the old config when no new one was supplied.
+            const candidate = moderatorChanged && !('moderatorConfig' in updates) && config
+                ? { ...config, customServiceTier: undefined }
+                : config;
+            updated.moderatorConfig = moderatorConfigWithServiceTier(updated.moderatorAgentId, candidate,
+                moderatorChanged ? undefined : chat.moderatorConfig?.customServiceTier);
+        }
         if (updates.workspacePath !== undefined) {
             const next = await validateGroupWorkspace(updates.workspacePath);
             updated.workspacePath = next;
@@ -470,6 +490,15 @@ function updateParticipant(id, participantName, updates, expectedSessionId) {
             ...updatedParticipants[participantIndex],
             ...updates,
         };
+        if (Object.hasOwn(updates, 'customServiceTier')) {
+            const participant = updatedParticipants[participantIndex];
+            const tier = updates.customServiceTier;
+            const selected = participant.agentId === 'codex' && tier !== null && tier !== ''
+                ? normalizeCodexServiceTier(tier) ?? normalizeCodexServiceTier(chat.participants[participantIndex].customServiceTier)
+                : undefined;
+            if (selected) participant.customServiceTier = selected;
+            else delete participant.customServiceTier;
+        }
         const updated = {
             ...chat,
             participants: updatedParticipants,

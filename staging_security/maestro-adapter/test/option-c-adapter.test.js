@@ -1305,11 +1305,52 @@ test('renderer permission mode exposes 自动审核 (standard) cleanly per capab
   assert.equal((idxText.match(/function nN\(/g) || []).length, 1);
   assert.equal((idxText.match(/function Iee\(/g) || []).length, 1);
   assert.ok(idxText.includes('dr(G,e)'), 'Toolbar must pass session e into dr(G, e)');
-  assert.ok(idxText.includes('testId:`composer-options-access`'));
+  // Exercise the compact permission sheet as rendered, including capability
+  // filtering and click dispatch, independent of how the bundle quotes labels.
+  const sheetStart = idxText.indexOf('var Q3={');
+  const sheetEnd = idxText.indexOf(',e6=(0,Q.memo)(', sheetStart);
+  const rowsStart = idxText.indexOf('function Y3(');
+  const rowsEnd = idxText.indexOf('function Z3(', rowsStart);
+  assert.ok(sheetStart >= 0 && sheetEnd > sheetStart && rowsStart >= 0 && rowsEnd > rowsStart);
+  const vnode = (type, props) => ({ type, props });
+  let expanded = null;
+  const sheet = vm.runInNewContext(
+    idxText.slice(rowsStart, rowsEnd) + idxText.slice(sheetStart, sheetEnd) + '; $3',
+    {
+      $: { jsx: vnode, jsxs: vnode }, f1: 'sheet', Qo: 'shield', Xi: 'chevron', Np: 'check',
+      Ir: mode => mode,
+      Q: { memo: fn => fn, useState: () => [expanded, update => { expanded = update(expanded); }] },
+    },
+  );
+  for (const [hasReadOnlyCapability, hasStandardCapability, modes] of [
+    [false, false, []], [true, false, ['readonly', 'full']],
+    [false, true, ['standard', 'full']], [true, true, ['readonly', 'standard', 'full']],
+  ]) {
+    expanded = null;
+    let selected;
+    const renderAccess = () => sheet({
+      open: true, agentId: 'codex', theme: { colors: {} }, permissionMode: 'full',
+      hasReadOnlyCapability, hasStandardCapability, onPermissionModeChange: mode => { selected = mode; },
+    }).props.children.find(row => row?.props?.testId === 'composer-options-access');
+    const row = renderAccess();
+    if (!modes.length) { assert.equal(row, undefined); continue; }
+    const toggle = row.type(row.props).props.children[0];
+    assert.equal(toggle.props['data-testid'], 'composer-options-access');
+    assert.equal(toggle.props['aria-expanded'], false);
+    toggle.props.onClick();
+    const opened = renderAccess();
+    assert.equal(opened.props.expanded, true);
+    assert.deepEqual(Array.from(opened.props.children, item => item.props.label), modes);
+    for (const item of opened.props.children) {
+      const button = item.type(item.props);
+      assert.equal(button.props['aria-pressed'], item.props.label === 'full');
+      button.props.onClick();
+      assert.equal(selected, item.props.label);
+    }
+  }
   assert.ok(idxText.includes('"data-testid":`composer-permission-mode-group`'));
   assert.ok(idxText.includes('"data-testid":`prompt-composer-permission-mode`'));
   assert.ok(idxText.includes('"data-testid":`group-chat-permission-mode-group`'));
-  assert.ok(idxText.includes('(o||s)&&(0,$.jsx)(Y3,{icon:Qo,label:`访问`'));
   assert.ok(idxText.includes('I&&(i||a)&&(0,$.jsx)(`div`,{role:`radiogroup`'));
   assert.equal(idxText.includes('${K===`standard`?`opacity-40'), false);
   assert.ok(idxText.includes('智能体默认使用“自动审核”模式'));

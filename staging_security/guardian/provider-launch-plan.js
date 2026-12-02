@@ -4,7 +4,7 @@ const path = require('node:path');
 const {isDeepStrictEqual} = require('node:util');
 const {evaluateCliSpawnBoundary} = require('../policy/session-boundary');
 const {projectLocalLaunchScope, assertLocalScopeCurrent} = require('../local-managed-launch');
-const {stripConflictingSecurityCustomArgs} = require('./agent-custom-args');
+const {stripConflictingSecurityCustomArgs, matchesModelArgs, filterUnverifiedUltrafast} = require('./agent-custom-args');
 const {headlessAntigravityPlan} = require('./codex-sandbox-probe');
 const {validDshPlanArgs} = require('./dsh-runtime');
 
@@ -64,43 +64,23 @@ function modeFor(options) {
     return mode;
 }
 
-// For providers that select a model on argv, compare every selector before adding
-// any resume ID or prompt. Conflicting handwritten selectors cannot change the
-// model named in the host's confirmation.
-function matchesModelArgs(id, args, expected) {
-    let found = false;
-    for (let i = 0; i < args.length; i++) {
-        const arg = args[i];
-        let value;
-        if (arg === '--model' || (id === 'codex' && arg === '-m') || (id === 'antigravity' && arg === '-model')) {
-            value = args[++i];
-        } else if (arg.startsWith('--model=') || (id === 'antigravity' && arg.startsWith('-model='))) {
-            value = arg.slice(arg.indexOf('=') + 1);
-        } else if (id === 'codex' && arg.startsWith('-m') && arg.length > 2) {
-            value = arg.slice(2).replace(/^=/, '');
-        } else if (id === 'codex' && (arg === '--config' || arg.startsWith('--config=') || arg.startsWith('-c'))) {
-            const assignment = arg === '-c' || arg === '--config' ? args[++i] : arg.replace(/^(?:--config=|-c=?)/, '');
-            const match = /^model\s*=\s*(.*)$/.exec(assignment?.trim() || '');
-            if (!match) continue;
-            value = match[1].trim().replace(/^(["'])([^"'\\]*)\1$/, '$2');
-        } else continue;
-        if (typeof value !== 'string' || value !== expected) return false;
-        found = true;
-    }
-    return found || expected === null;
-}
-
 // Only the custom suffix goes through the security filter. The two calls keep
 // Maestro's room/session/provider precedence and tokenizer, without converting
 // argv back to shell text or filtering host-built MCP, model or relay options.
 function resolveOverrides(apply, agent, args, overrides, mode, warnings) {
     const config = {...overrides, readOnlyMode:mode === 'readonly'};
-    const trusted = apply(agent, args, {...config, sessionCustomArgs:''});
-    if (!(config.sessionCustomArgs ?? config.agentConfigValues?.customArgs)) return trusted;
+    if (!(config.sessionCustomArgs ?? config.agentConfigValues?.customArgs)) {
+        return apply(agent, args, {...config, sessionCustomArgs:''});
+    }
     const custom = apply({id:agent.id, readOnlyArgs:agent.readOnlyArgs}, [], config);
     const accepted = stripConflictingSecurityCustomArgs(agent.id, mode, custom.args);
     if (accepted.length !== custom.args.length) warnings.push('已移除与本次启动策略冲突的自定义参数。');
-    return {...trusted, args:[...trusted.args, ...accepted], customArgsSource:accepted.length ? custom.customArgsSource : 'none'};
+    // Keep handwritten flags separate from inherited structured effort until the
+    // final model is known, so a generated effort never becomes a legacy raw pair.
+    if (agent.id === 'antigravity') return apply(agent, args, config, accepted);
+    const trusted = apply(agent, args, {...config, sessionCustomArgs:''});
+    const merged = [...trusted.args, ...accepted];
+    return {...trusted, args:agent.id === 'codex' ? filterUnverifiedUltrafast(merged, config) : merged, customArgsSource:accepted.length ? custom.customArgsSource : 'none'};
 }
 
 /**
@@ -207,7 +187,7 @@ async function buildProviderLaunchPlan(options, deps, authorization) {
     if (extraBase.length !== extras.length) warnings.push('已移除基础参数中与权限模式冲突的选项。');
     const baseArgs = deps.buildAgentArgs(agent, {baseArgs:base, prompt:options.prompt,
         cwd, forceBatchMode:batch, permissionMode:mode, additionalDirectories:dirs});
-    const overrides = {...options.overrides};
+    const overrides = {...options.overrides, isSshEnabled:ssh};
     overrides.sessionCustomModel ||= options.modelId;
     let config;
     try {

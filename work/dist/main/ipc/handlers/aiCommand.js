@@ -134,6 +134,7 @@ function registerAiCommandHandlers(deps) {
                 sessionCustomEnvVars: config.customEnvVars,
                 sessionCustomModel: config.customModel,
                 sessionCustomEffort: config.customEffort,
+                sessionCustomServiceTier: config.customServiceTier,
                 claudeTokenSource: config.claudeTokenSource,
                 // `cwd` is always the requesting agent's own directory
                 // (resolveCommandCwd), so the folder-trust opt-in applies.

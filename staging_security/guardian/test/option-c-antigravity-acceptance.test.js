@@ -199,6 +199,7 @@ test('desktop handler sends the batch to spawnHeadless without PowerShell',async
     const f=fixture(t);
     const noop=()=>{};
     const services={electron:{app:{getPath:()=>f.dataDir}},security, 'local-managed-launch':gate,'agent-args':f.host,
+        'antigravity-model-selection':require(main+'/security/guardian/antigravity-model-selection'),
         additionalDirectories:require(main+'/../shared/additionalDirectories'),
         embeddedSystemPrompt:require(main+'/../shared/embeddedSystemPrompt'),
         ipcHandler:{requireDependency:fn=>fn(),requireProcessManager:fn=>fn()},
@@ -265,7 +266,8 @@ test('external CLI dispatches and parses a native standard resumed turn without 
             return { ...execution, spawn: (...args) => rawDispatch(...args) };
         }};
     }};
-    const cli=vm.runInNewContext(code,{cliMainModule:id=>id==='security'?fakeSecurity:f.host,console:{error(){}},process,
+    const cli=vm.runInNewContext(code,{cliAntigravitySelection:()=>require(main+'/security/guardian/antigravity-model-selection'),
+        cliMainModule:id=>id==='security'?fakeSecurity:f.host,console:{error(){}},process,
         getConfigDir:()=>f.dataDir,getAgentCapabilities:()=>f.capabilities,getAgentDefinition:()=>f.agent,
         readAgentConfig:()=>({}),applyAgentConfigOverrides:f.host.applyAgentConfigOverrides,buildExpandedEnv:()=>({}),
         isManagedCliAgent:()=>true,applyEnvLayers(){},QUERY_SOURCE_ENV_VAR:'QUERY',DEFAULT_QUERY_SOURCE:'test',

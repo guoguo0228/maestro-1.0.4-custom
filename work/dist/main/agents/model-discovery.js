@@ -13,6 +13,7 @@ exports.SSH_MODEL_TIMEOUT_MS = void 0;
 exports.discoverModelsRemote = discoverModelsRemote;
 exports.setModelsRefreshedBroadcaster = setModelsRefreshedBroadcaster;
 exports.discoverAgentModels = discoverAgentModels;
+exports.discoverAntigravityModelCatalog = discoverAntigravityModelCatalog;
 const definitions_1 = require("./definitions");
 const antigravity_models_1 = require("./antigravity-models");
 const opencode_config_1 = require("./opencode-config");
@@ -26,6 +27,7 @@ const LOG_CONTEXT = '[AgentDetector]';
 const remoteModelCache = new Map();
 const REMOTE_MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
 exports.SSH_MODEL_TIMEOUT_MS = 10000;
+let agyRemoteCatalogs;
 /**
  * Read OpenCode config files from a remote SSH host and extract model IDs.
  *
@@ -105,7 +107,37 @@ async function discoverModelsFromRemoteConfigs(sshRemote) {
  * Returns an empty array on timeout, non-zero exit, or unknown agent.
  * Throws on unexpected errors (e.g., SSH config issues, parsing bugs).
  */
+async function remoteAntigravityCatalog(remote, force) {
+    agyRemoteCatalogs ??= new antigravity_models_1.AntigravityCatalogCache(REMOTE_MODEL_CACHE_TTL_MS);
+    return agyRemoteCatalogs.read(remote.id, async () => {
+        const command = await (0, ssh_command_builder_1.buildSshCommand)(remote, { command: 'agy', args: ['models'], env: remote.remoteEnv });
+        let timer;
+        try {
+            const result = await Promise.race([(0, ssh_command_builder_1.execSshCommand)(remote, command),
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), exports.SSH_MODEL_TIMEOUT_MS); })]);
+            return result?.exitCode === 0 ? result.stdout : '';
+        } finally { clearTimeout(timer); }
+    }, force);
+}
+
+async function discoverAntigravityModelCatalog(deps, forceRefresh = false, sshRemoteId) {
+    let catalog;
+    if (sshRemoteId) {
+        const remote = deps.getSshRemote(sshRemoteId);
+        if (!remote) throw new Error('SSH remote not found: ' + sshRemoteId);
+        catalog = await remoteAntigravityCatalog(remote, forceRefresh);
+    } else {
+        catalog = await deps.getAgentDetector().discoverAntigravityModelCatalog(forceRefresh);
+    }
+    if (forceRefresh && broadcaster) {
+        try { broadcaster(agentModelsRefresh_1.MODELS_REFRESHED_CHANNEL, {agentId: 'antigravity', sshRemoteId: sshRemoteId ?? null, models: catalog.models}); }
+        catch { logger_1.logger.warn('Could not broadcast refreshed Antigravity models', LOG_CONTEXT); }
+    }
+    return catalog;
+}
+
 async function discoverModelsRemote(agentId, sshRemote, forceRefresh) {
+    if (agentId === 'antigravity') return (await remoteAntigravityCatalog(sshRemote, forceRefresh)).models;
     const cacheKey = `${agentId}:${sshRemote.id}`;
     // Check cache unless force refresh
     if (!forceRefresh) {
@@ -142,10 +174,7 @@ async function discoverModelsRemote(agentId, sshRemote, forceRefresh) {
         const seen = new Set();
         const models = [];
         const sanitizedStdout = (0, stripAnsi_1.stripAnsi)(result.stdout);
-        if (agentId === 'antigravity') {
-            models.push(...(0, antigravity_models_1.parseAntigravityModels)(sanitizedStdout));
-        }
-        else if (agentId === 'omp') {
+        if (agentId === 'omp') {
             // `omp models` prints a human table; the machine-readable form is
             // `omp models --json` -> { models: [{ selector, id, ... }] }. Use the
             // provider-qualified selector, mirroring the local discovery path so the

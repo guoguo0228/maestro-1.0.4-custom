@@ -92,6 +92,7 @@ function registerCrossAgentHandlers(deps) {
             customEnvVars: s.customEnvVars,
             customModel: s.customModel,
             customEffort: s.customEffort,
+            customServiceTier: s.customServiceTier,
             customContextWindow: s.customContextWindow,
             enableMaestroP: s.enableMaestroP,
             maestroPMode: s.maestroPMode,

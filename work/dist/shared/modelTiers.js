@@ -78,7 +78,8 @@ const EFFORT_LADDERS = {
     // `xhigh` stays the ceiling because it is the highest rung EVERY model
     // lists; `max` and `ultra` are per-model.
     codex: { low: 'low', medium: 'medium', high: 'xhigh' },
-    // Ladder: low, medium, high - the one provider where the mapping IS the identity.
+    antigravity: { low: 'low', medium: 'medium', high: 'high' },
+    // The generic levels are also the native levels on Factory Droid.
     'factory-droid': { low: 'low', medium: 'medium', high: 'high' },
     // Ladder: low, medium, high, xhigh. Even-length, so "middle" is a judgment
     // call: medium takes the lower of the two central rungs, matching the name.

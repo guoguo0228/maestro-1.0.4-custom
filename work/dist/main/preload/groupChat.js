@@ -52,6 +52,7 @@ function createGroupChatApi() {
         // Participants
         addParticipant: (id, name, agentId, cwd) => electron_1.ipcRenderer.invoke('groupChat:addParticipant', id, name, agentId, cwd),
         sendToParticipant: (id, name, message, images) => electron_1.ipcRenderer.invoke('groupChat:sendToParticipant', id, name, message, images),
+        setParticipantModelSettings: (id, name, sessionId, model, effort, serviceTier) => electron_1.ipcRenderer.invoke('groupChat:setParticipantModelSettings', id, name, sessionId, model, effort, ...(serviceTier === undefined ? [] : [serviceTier])),
         removeParticipant: (id, name) => electron_1.ipcRenderer.invoke('groupChat:removeParticipant', id, name),
         resetParticipantContext: (id, name, cwd) => electron_1.ipcRenderer.invoke('groupChat:resetParticipantContext', id, name, cwd),
         // History

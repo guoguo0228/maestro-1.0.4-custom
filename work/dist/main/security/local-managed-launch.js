@@ -192,8 +192,9 @@ function launchInstance(request) {
     const maestroSessionId = request.maestroSessionId;
     const agentSessionId = request.agentSessionId ?? null;
     const overrides = request.overrides;
-    const effectiveModelId = overrides?.roomModelSettings?.customModel || overrides?.sessionCustomModel ||
-        request.modelId || overrides?.agentConfigValues?.model || null;
+    const effectiveModelId = (request.agentId === 'antigravity'
+        ? require('./guardian/antigravity-model-selection').resolveLaunchSelection(overrides, request.modelId).model
+        : overrides?.roomModelSettings?.customModel || overrides?.sessionCustomModel || request.modelId || overrides?.agentConfigValues?.model) || null;
     const valid = value => typeof value === 'string' && value.length > 0 && value.length <= 512 &&
         value.trim() === value && !/[\x00-\x1f\x7f]/.test(value);
     if (!valid(maestroSessionId) || (effectiveModelId !== null && !valid(effectiveModelId)) ||
