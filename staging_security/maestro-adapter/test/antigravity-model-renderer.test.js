@@ -1060,3 +1060,144 @@ test('desktop document processor matches shared Auto Run for discovered variants
   const picked=await _agDocumentBaseline({customModel:'gemini-4-neon-low',customEffort:'low'}, {modelOverride:'gemini-4-carbon-high'});
   assert.equal(picked.model,'gemini-4-carbon-high');assert.equal(picked.effort,'');
 });
+
+test('group chat participant card I9 displays base model + effort after exiting Aee and cleans redundant legacy effort on save', async () => {
+  const idx = readAsset('index-Bvvul4zH.js');
+  const agHelpers = extractFunctionSlice(idx, 'const _CODEX_SPEED_NOTICE=', 'const __vite__mapDeps=');
+  const cardAndEjSlice = extractFunctionSlice(idx, 'var _CODEX_SPARKLES=', 'function Oj(');
+  const aeeAndI9Slice = extractFunctionSlice(idx, 'function Aee(', 'var L9=[');
+
+  const harness = createReactHarness();
+  const theme = makeTheme();
+  const icon = (p) => harness.jsxRuntime.jsx('svg', p);
+  const groups = sharedGrouping.groupAntigravityModels(SAMPLE_AGY_WIRE_IDS);
+  const savedCalls = [];
+  let refreshListener = null;
+
+  const ctx = vm.createContext({
+    ...selectorColors,
+    Q: harness.React,
+    $: harness.jsxRuntime,
+    Ax: { createPortal: (node) => node },
+    document: { body: {} },
+    Y: (sel) => sel({
+      sessions: [{ id: 's-ag', name: 'Antigravity', toolType: 'antigravity', customModel: 'gemini-4-neon-medium', customEffort: '' }],
+    }),
+    Dr: (p, sessions) => sessions.find((s) => s.id === p.sessionId),
+    ZS: () => ({
+      models: SAMPLE_AGY_WIRE_IDS,
+      efforts: ['', 'low', 'medium', 'high', 'xhigh'],
+      defaultModel: 'gemini-4-neon-medium',
+      defaultEffort: '',
+      defaultServiceTier: '',
+      modelCapabilities: { models: {}, source: 'fallback' },
+      antigravityGroups: groups,
+      loaded: true,
+      refreshModels: () => {},
+      refreshingModels: false,
+    }),
+    kee: (s) => s,
+    M9: (s) => s,
+    pl: async () => {},
+    rd: () => '#22c55e',
+    o6: icon, Np: icon, fc: icon, cy: icon, gv: icon, Tm: icon, vb: icon, Hh: icon, Qo: icon,
+    ag: icon, rb: icon, Xi: icon, Vi: icon, Dd: icon, bc: icon, Kv: icon, hm: icon, zi: icon,
+    lr: (v) => `$${v}`,
+    mr: () => '1m',
+    rn: () => '19:35',
+    h: { hour: 3600000 },
+    X: { error: () => {} },
+    rr: () => {},
+    ug: () => ({}),
+    mD: () => '',
+    xj: (s) => s,
+    WH: () => 'Alt',
+    FK: () => null,
+    window: {
+      maestro: {
+        agents: {
+          getCapabilities: async () => ({ supportsModelSelection: true }),
+          getAntigravityModelCatalog: async (_force, remote) => (
+            remote === 'west'
+              ? { models: ['west-only-low', 'west-only-high'], groups: sharedGrouping.groupAntigravityModels(['west-only-low', 'west-only-high']) }
+              : { models: SAMPLE_AGY_WIRE_IDS, groups }
+          ),
+          onModelsRefreshed: (cb) => {
+            refreshListener = cb;
+            return () => {};
+          },
+        },
+        groupChat: {
+          setParticipantModelSettings: async (...args) => { savedCalls.push(args); },
+        },
+      },
+    },
+  });
+
+  vm.runInContext(
+    `${agHelpers}\n${cardAndEjSlice}\n${aeeAndI9Slice}\nthis.exports = { I9, Aee, _formatParticipantModelSummary };`,
+    ctx,
+  );
+  const { I9, _formatParticipantModelSummary } = ctx.exports;
+
+  // Unit checks for _formatParticipantModelSummary
+  assert.equal(_formatParticipantModelSummary({ agentId: 'antigravity', customModel: 'gemini-4-hydrogen-high', customEffort: 'high' }, groups), 'gemini-4-hydrogen · high');
+  assert.equal(_formatParticipantModelSummary({ agentId: 'antigravity', customModel: 'gemini-4-hydrogen-xhigh', customEffort: '' }, groups), 'gemini-4-hydrogen · xhigh');
+  assert.equal(_formatParticipantModelSummary({ agentId: 'antigravity', customModel: 'gemini-4-hydrogen-high', customEffort: 'low' }, groups), 'gemini-4-hydrogen · high');
+  assert.equal(_formatParticipantModelSummary({ agentId: 'antigravity', customModel: 'gemini-pro-orchestrator-neon', customEffort: '' }, groups), 'gemini-pro-orchestrator-neon · 强度沿用');
+  assert.equal(_formatParticipantModelSummary({ agentId: 'antigravity', customModel: 'legacy-private-model-high', customEffort: 'medium' }, groups), 'legacy-private-model-high · medium');
+  assert.equal(_formatParticipantModelSummary({ agentId: 'antigravity', customModel: '', customEffort: '' }, groups), '沿用智能体设置');
+  assert.equal(_formatParticipantModelSummary({ agentId: 'codex', customModel: 'gpt-5.4', customEffort: 'high', customServiceTier: 'priority' }, groups), 'gpt-5.4 · high · 速度:快速');
+
+  // Render I9 collapsed with legacy participant (screenshot reproduction: gemini-4-hydrogen-high + high)
+  let participant = {
+    name: 'Antigravity',
+    agentId: 'antigravity',
+    sessionId: 's-ag',
+    agentSessionId: 'e0bbb62d-1234',
+    customModel: 'gemini-4-hydrogen-high',
+    customEffort: 'high',
+  };
+  const renderI9 = () => {
+    harness.resetHooks();
+    return harness.renderTree(
+      harness.jsxRuntime.jsx(I9, {
+        theme,
+        participant,
+        state: 'idle',
+        color: '#b45309',
+        groupChatId: 'gc-1',
+      }),
+    );
+  };
+
+  renderI9();
+  await new Promise((r) => setTimeout(r, 0));
+  let tree = renderI9();
+  const collapsedText = harness.collectText(tree);
+  assert.ok(collapsedText.includes('gemini-4-hydrogen · high'), `Expected split summary, got: ${collapsedText}`);
+  assert.ok(!collapsedText.includes('gemini-4-hydrogen-high'), `Summary must not contain variant suffix: ${collapsedText}`);
+
+  // Expand Aee via 模型与思考强度 button, save without changing anything -> cleans legacy customEffort & closes
+  const toggleBtn = harness.findAll(tree, (n) => n.type === 'button' && harness.collectText(n) === '模型与思考强度')[0];
+  assert.ok(toggleBtn);
+  toggleBtn.props.onClick();
+  tree = renderI9();
+  const saveBtn = harness.findAll(tree, (n) => n.type === 'button' && harness.collectText(n) === '保存')[0];
+  assert.ok(saveBtn);
+  await saveBtn.props.onClick();
+  assert.deepEqual(savedCalls, [['gc-1', 'Antigravity', 's-ag', 'gemini-4-hydrogen-high', '']]);
+
+  // After exiting Aee with canonical wire ID + empty effort, collapsed card still shows base model + effort
+  participant = { ...participant, customModel: 'gemini-4-hydrogen-xhigh', customEffort: undefined };
+  tree = renderI9();
+  const afterSaveText = harness.collectText(tree);
+  assert.ok(afterSaveText.includes('gemini-4-hydrogen · xhigh'), `Expected split summary after save, got: ${afterSaveText}`);
+  assert.ok(!afterSaveText.includes('gemini-4-hydrogen-xhigh'));
+  assert.ok(!afterSaveText.includes('强度沿用'));
+
+  // Stale refresh event for another SSH remote must not overwrite local catalog
+  refreshListener({ agentId: 'antigravity', sshRemoteId: 'west', models: ['west-only-low'] });
+  tree = renderI9();
+  assert.ok(harness.collectText(tree).includes('gemini-4-hydrogen · xhigh'));
+});

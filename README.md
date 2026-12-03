@@ -1,18 +1,18 @@
-# Maestro 1.0.4 定制版（Windows · v1.0.4-custom.4）
+# Maestro 1.0.4 定制版（Windows · v1.0.4-custom.5）
 
 > **衍生声明与开源协议**：本项目基于上游 **[RunMaestro/Maestro](https://github.com/RunMaestro/Maestro)** 官方 **`v1.0.4`**（作者：Pedram Amini，提交 `508ef120`）修改定制而来，定制修改者为 **Liyuan**（`2026-11-28`）。本项目整体继续遵循并继承上游的 **GNU Affero General Public License v3.0（`AGPL-3.0`）** 开源协议，完整协议文本见根目录 [LICENSE](LICENSE)。
 
-## 安装 v1.0.4-custom.4（Windows）
+## 安装 v1.0.4-custom.5（Windows）
 
-本版用于已有的 Maestro 1.0.4 Windows 桌面安装。完整 ZIP 包含桌面 ASAR、外置 CLI 运行文件、3 份提示词及 Node.js 安装助手。[正式发布页](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.4) · [下载 ZIP](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.4/maestro-1.0.4-custom.4-win-package.zip)
+本版用于已有的 Maestro 1.0.4 Windows 桌面安装。完整 ZIP 包含桌面 ASAR、外置 CLI 运行文件、3 份提示词及 Node.js 安装助手。[正式发布页](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.5) · [下载 ZIP](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.5/maestro-1.0.4-custom.5-win-package.zip)
 
 | 实物 | 字节数 | SHA-256 |
 |---|---:|---|
-| `maestro-1.0.4-custom.4-win-package.zip` | 132,210,422 | `29556a929fa43b85c6dd7ee187e3c2d75959b9d7057a29538fe98d421df1f90c` |
-| ZIP 内的 `app.asar` | 519,448,387 | `306d62768bb68ff6efda2af19fbb6d30730fa953d4a95f4f88c15e14c57d9fa6` |
+| `maestro-1.0.4-custom.5-win-package.zip` | 132,263,171 | `05660021ca246783e2ec47de0f895cdf70ff99dc7d35baa47ba58588f22f8005` |
+| ZIP 内的 `app.asar` | 519,450,821 | `fd54e8996c17c647ba29d8e49c4e9977717c37212c4b71cd2fc695f40ff3110b` |
 | ZIP 内的 `maestro-cli.js` | 5,466,875 | `e23a321e68bc11a459201339f686ee216a8ff49b23e12a7a8219ed162d3bbdcd` |
 
-下载后用 `Get-FileHash -Algorithm SHA256 .\maestro-1.0.4-custom.4-win-package.zip` 核对摘要，完整解压。退出 Maestro（包括后台进程），在解压目录以同一 Windows 用户的管理员 PowerShell 执行以下命令。需要可用的 Node.js，发布验证使用 Node.js 26。
+下载后用 `Get-FileHash -Algorithm SHA256 .\maestro-1.0.4-custom.5-win-package.zip` 核对摘要，完整解压。退出 Maestro（包括后台进程），在解压目录以同一 Windows 用户的管理员 PowerShell 执行以下命令。需要可用的 Node.js，发布验证使用 Node.js 26。
 
 ```powershell
 node .\Install-Candidate.cjs
@@ -29,7 +29,13 @@ node .\Install-Candidate.cjs --add-work-dir (Resolve-Path '..\MyProject').Path -
 
 ZIP 是程序资源更新包。首次使用 SolidWorks MCP 且原安装缺少配套资源时，将本标签 `release/resources/solidworks-mcp/` 的 124 个文件按相同目录结构复制到 Maestro 的 `resources/solidworks-mcp/`。本标签对 SolidWorks 说明文档和来源清单做了路径脱敏，仓库内的配套摘要已更新。ZIP 内构建清单的 SolidWorks 摘要记录原验收快照。已有配套资源可继续使用。[SolidWorks 随包文件](release/resources/solidworks-mcp)
 
-## 本版变更
+## custom.5 的变更
+
+群聊右侧的 Antigravity 成员卡片现在会在收起模型选择器后分别显示模型名称与思考强度。例如，选择 `gemini-4-hydrogen` 的 `high` 档后，卡片显示 `gemini-4-hydrogen · high`。旧配置在打开时也按这个格式显示。点击“保存”后，Maestro 保留厂商的完整模型 ID，并清除旧配置中重复保存的强度。
+
+成员卡片使用当前本机或 SSH 主机的模型目录。目录中没有的自定义模型 ID 按原文显示，切换主机时各自的目录独立刷新。
+
+## custom.4 的变更
 
 - **Codex 快速模式（Fast Mode / `service_tier="fast"`）全链路支持**：覆盖单聊（宽屏/窄屏）、排队消息编辑、群聊主持人与成员配置、智能体新建/编辑/全局配置、Auto Run、Cue、Web Server 与外置 CLI；基于本地/SSH 模型目录动态校验快速模式能力，按规范 TOML 覆写下发并清理冲突参数。
 - **统一模型与思考强度选择器主题化与流畅滑块动画**：将模型选择卡片全面接入 Maestro 全部 20 套明/暗内置主题色系，消除硬编码蓝紫/纯白色并自动维持文字与控件对比度；思考强度滑块新增 Pointer Events 跟手拖拽与缓动吸附动画，同时保留键盘无障碍导航。
@@ -50,7 +56,7 @@ ZIP 是程序资源更新包。首次使用 SolidWorks MCP 且原安装缺少配
 
 ## 从公开基线重建与校验
 
-本项目从上游 Maestro `v1.0.4` 派生。custom.2 至 custom.4 验收时读取的前序定制基线 SHA-256 为 `b914d228e93bbc7cb445034079fafd54ba7c0bebb636bfb847e92bab1aa0d1cd`。公开的 custom.1 附件整体摘要不同，其 `node_modules` 目录元数据与 347,092,543 字节保留区已核实一致，保留区 SHA-256 为 `d1778013f1e0cb9dfedadf85bfa5a17d8aeda91c261edb4416fd664bd00ecdce`。构建器从基线保留这部分数据，归档内的 `dist/` 和 `package.json` 则由本标签的 `work/` 生成。
+本项目从上游 Maestro `v1.0.4` 派生。custom.2 至 custom.5 验收时读取的前序定制基线 SHA-256 为 `b914d228e93bbc7cb445034079fafd54ba7c0bebb636bfb847e92bab1aa0d1cd`。公开的 custom.1 附件整体摘要不同，其 `node_modules` 目录元数据与 347,092,543 字节保留区已核实一致，保留区 SHA-256 为 `d1778013f1e0cb9dfedadf85bfa5a17d8aeda91c261edb4416fd664bd00ecdce`。构建器从基线保留这部分数据，归档内的 `dist/` 和 `package.json` 则由本标签的 `work/` 生成。
 
 在本标签的仓库根目录运行。先下载旧版公开 ASAR 并校验其完整 SHA-256，再进行构建。`@electron/asar` 是离线回读校验用的开发依赖。
 
