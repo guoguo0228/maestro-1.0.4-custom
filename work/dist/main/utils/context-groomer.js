@@ -475,3 +475,49 @@ async function groomContextOnce(options, processManager, agentDetector) {
 function getActiveGroomingSessionCount() {
     return activeGroomingSessions.size;
 }
+
+// Wait for the verified room launcher and a successful process exit. An idle
+// stream or a partial response on timeout is insufficient to move a checkpoint.
+async function collectRoomSummary(manager, launch) {
+    const id = "groomer-" + (0, uuid_1.v4)();
+    const controller = new AbortController();
+    let output = "", settled = false, finish;
+    const result = new Promise((resolve, reject) => {
+        finish = (error) => {
+            if (settled) return;
+            settled = true;
+            if (error) reject(error); else resolve(output);
+        };
+    });
+    const data = (session, text) => {
+        if (session !== id) return;
+        output += text;
+        if (output.length > 32000) finish(new Error("摘要输出过长。"));
+    };
+    const exit = (session, code) => {
+        if (session === id) finish(code === 0 ? null : new Error("摘要进程失败，退出码 " + code));
+    };
+    const failure = (session, err) => {
+        if (session === id) finish(new Error(err?.message || "摘要进程报告错误。"));
+    };
+    manager.on("data", data);
+    manager.on("exit", exit);
+    manager.on("agent-error", failure);
+    const timer = setTimeout(() => finish(new Error("摘要超时，请重试。")), 120000);
+    try {
+        Promise.resolve().then(() => launch(id, controller.signal)).then(child => {
+            if (!child || child.pid <= 0 || child.success === false) finish(new Error("无法启动摘要进程。"));
+        }, finish);
+        return await result;
+    } catch (error) {
+        controller.abort();
+        try { manager.kill(id); } catch { /* The child may already have exited. */ }
+        throw error;
+    } finally {
+        clearTimeout(timer);
+        manager.off("data", data);
+        manager.off("exit", exit);
+        manager.off("agent-error", failure);
+    }
+}
+exports.collectRoomSummary = collectRoomSummary;

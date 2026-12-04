@@ -670,3 +670,15 @@ function extractFirstSentence(message) {
     }
     return trimmed;
 }
+
+function saveContextCheckpoint(id, expected, checkpoint) {
+    return enqueueWrite(id, async () => {
+        const chat = await loadGroupChat(id);
+        if (!chat || chat.contextCheckpoint?.digest !== expected?.digest)
+            throw new Error("群聊或压缩位置已改变，请重试。");
+        await (0, atomic_json_store_1.atomicWriteJson)(getMetadataPath(id), {
+            ...chat, contextCheckpoint: checkpoint, updatedAt: Date.now(),
+        });
+    });
+}
+exports.saveContextCheckpoint = saveContextCheckpoint;

@@ -290,6 +290,8 @@ async function spawnRoomAgent(groupChatId, roomSettings, sourceSession, config) 
                 return require('../permission-relay/integration').preparePermissionRelayArgs(context);
             },
         });
+        if (config.freshContext && launch.args.some(arg => /^(?:resume|--(?:resume(?:-session)?|continue(?:-session)?|last)(?:=|$))/.test(arg)))
+            throw new Error("当前智能体的自定义参数要求恢复旧会话，请移除恢复参数后重试。");
         const expectedPromptDirs = scope?.dshRelaxed && launch.dshRelaxed &&
             Array.isArray(launch.promptDirs) && launch.promptDirs.length === 1 && scope.promptDirs.length > 0
             ? scope.promptDirs.slice(0, 1)
@@ -326,6 +328,25 @@ async function spawnRoomAgent(groupChatId, roomSettings, sourceSession, config) 
     }
 }
 /** Resolve the agent's own binary for local launches, or the provider command for SSH. */
+async function summarizeRoom(chat, prompt, manager, detector) {
+    const config = chat.moderatorConfig;
+    const agent = await detector.getAgent(chat.moderatorAgentId);
+    if (!agent?.available) throw new Error("主持人不可用，无法生成摘要。");
+    return require("../utils/context-groomer").collectRoomSummary(manager, (sessionId, signal) =>
+        spawnRoomAgent(chat.id, config, config, {
+            agent, agentId: agent.id, processManager: manager, sessionId, signal,
+            grantSessionId: grantSessionForRoom(chat.id), maestroSessionId: moderatorInstanceId(chat),
+            command: config?.customPath || agent.path || agent.command,
+            cwd: groupWorkingDirectory(chat, config), workspacePath: chat.workspacePath,
+            permissionMode: "readonly", freshContext: true, buildPrompt: scope => roomScopeTemplate("{{ADDITIONAL_DIRECTORIES}}\n{{TASK}}", scope, { TASK: prompt }),
+            agentConfigValues: getAgentConfigCallback?.(agent.id) || {},
+            sshRemoteConfig: config?.sshRemoteConfig, sshStore, maestroPPath: config?.maestroPPath,
+            tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(config, { sshEnabled: !!config?.sshRemoteConfig?.enabled }),
+            maxWaitSeconds: 120, debugLabel: "上下文摘要",
+        }));
+}
+exports.summarizeRoom = summarizeRoom;
+
 async function participantBinary(agent, session) {
     const providerCommand = agent.path || agent.command;
     const resolved = await (0, cue_agent_binary_1.resolveCueAgentBinary)({
@@ -1253,7 +1274,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
             // Build the prompt with context
             const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
             logger_1.logger.debug(`[GroupChat:Debug] Chat history entries: ${chatHistory.length}`);
-            const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
+            const historyContext = chat.contextCheckpoint ? require("./context-compaction").history(chat.contextCheckpoint, chatHistory) : sanitizeRoomHistoryForPrompt(chatHistory)
                 .slice(-20)
                 .map((m) => `[${m.from}]: ${m.content}`)
                 .join('\n');
@@ -1331,7 +1352,7 @@ ${moderatorExecutionNote(effectiveMode)}`;
                     agent,
                     command,
                     cwd: moderatorCwd,
-                    buildPrompt: fullPrompt,
+                    buildPrompt: fullPrompt, freshContext: Boolean(chat.contextCheckpoint),
                     agentConfigValues,
                     sshRemoteConfig: chat.moderatorConfig?.sshRemoteConfig,
                     tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(chat.moderatorConfig, {
@@ -1937,7 +1958,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         const sessions = getSessionsCallback?.() || [];
         // Get chat history for context
         const chatHistory = await (0, group_chat_log_1.readLog)(updatedChat.logPath);
-        const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
+        const historyContext = updatedChat.contextCheckpoint ? require("./context-compaction").history(updatedChat.contextCheckpoint, chatHistory) : sanitizeRoomHistoryForPrompt(chatHistory)
             .slice(-15)
             .map((m) => `[${m.from}]: ${m.content.substring(0, 500)}${m.content.length > 500 ? '...' : ''}`)
             .join('\n');
@@ -1976,7 +1997,8 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                 // burns tokens and confuses the model. Use the slim continuation
                 // template in that case; full template only on the first turn or
                 // when the agent doesn't support resume.
-                const isResume = Boolean(participant.agentSessionId && agent.resumeArgs);
+                const resumeId = updatedChat.contextCheckpoint ? undefined : participant.agentSessionId;
+                const isResume = Boolean(resumeId && agent.resumeArgs);
                 const promptTemplateId = isResume
                     ? 'group-chat-participant-continuation'
                     : 'group-chat-participant-request';
@@ -2000,11 +2022,11 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                     signal,
                     sessionId,
                     agentId: participant.agentId,
-                    agentSessionId: participant.agentSessionId,
+                    agentSessionId: resumeId,
                     agent,
                     command: spawnCommand,
                     cwd,
-                    buildPrompt: participantInstructions,
+                    buildPrompt: participantInstructions, freshContext: Boolean(updatedChat.contextCheckpoint),
                     agentConfigValues,
                     sshRemoteConfig: matchingSession?.sshRemoteConfig,
                     tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(matchingSession, {
@@ -2310,7 +2332,7 @@ async function spawnModeratorSynthesis(groupChatId, processManager, agentDetecto
     // Build the synthesis prompt with recent chat history
     const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
     logger_1.logger.debug(`[GroupChat:Debug] Chat history entries for synthesis: ${chatHistory.length}`);
-    const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
+    const historyContext = chat.contextCheckpoint ? require("./context-compaction").history(chat.contextCheckpoint, chatHistory) : sanitizeRoomHistoryForPrompt(chatHistory)
         .slice(-30)
         .map((m) => `[${m.from}]: ${m.content}`)
         .join('\n');
@@ -2375,7 +2397,7 @@ ${moderatorExecutionNote(effectiveMode)}`;
             agent,
             command,
             cwd: moderatorCwd,
-            buildPrompt: synthesisPrompt,
+            buildPrompt: synthesisPrompt, freshContext: Boolean(chat.contextCheckpoint),
             agentConfigValues,
             sshRemoteConfig: chat.moderatorConfig?.sshRemoteConfig,
             tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(chat.moderatorConfig, {
@@ -2462,14 +2484,14 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
         throw new Error(`Agent not available: ${participant.agentId}`);
     }
     // Build recovery context with the agent's prior statements
-    const recoveryContext = await buildRecoveryContext(groupChatId, participantName, 30);
+    const recoveryContext = chat.contextCheckpoint ? "Continue from the shared room summary and current messages below." : await buildRecoveryContext(groupChatId, participantName, 30);
     logger_1.logger.debug(`[GroupChat:Debug] Recovery context length: ${recoveryContext.length}`);
     // Get the read-only state
     const permissionMode = await currentTurnMode(groupChatId);
     const readOnly = permissionMode === 'readonly';
     // Get chat history for additional context
     const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
-    const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
+    const historyContext = chat.contextCheckpoint ? require("./context-compaction").history(chat.contextCheckpoint, chatHistory) : sanitizeRoomHistoryForPrompt(chatHistory)
         .slice(-15)
         .map((m) => `[${m.from}]: ${m.content.substring(0, 500)}${m.content.length > 500 ? '...' : ''}`)
         .join('\n');
@@ -2509,7 +2531,7 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
         agent,
         command: recoveryCommand,
         cwd,
-        buildPrompt: fullPrompt,
+        buildPrompt: fullPrompt, freshContext: Boolean(chat.contextCheckpoint),
         agentConfigValues,
         sshRemoteConfig: matchingSession?.sshRemoteConfig,
         tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(matchingSession, {

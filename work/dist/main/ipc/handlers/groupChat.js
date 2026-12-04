@@ -706,6 +706,15 @@ function registerGroupChatHandlers(deps) {
         }
         return removal?.chat ?? null;
     }));
+    electron_1.ipcMain.handle('groupChat:compactContext', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('compactContext'), async id => {
+        membership.validateChatId(id);
+        assertGroupChatProviderProcessesEnabled();
+        return require('../../group-chat/context-compaction').compact(id, {
+            load: group_chat_storage_1.loadGroupChat, read: group_chat_log_1.readLog,
+            save: group_chat_storage_1.saveContextCheckpoint,
+            summarize: (chat, prompt) => group_chat_router_1.summarizeRoom(chat, prompt, getProcessManager(), getAgentDetector()),
+        });
+    }));
     // Reset participant context - summarize current session and start fresh
     electron_1.ipcMain.handle('groupChat:resetParticipantContext', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('resetParticipantContext'), async (groupChatId, participantName, cwd) => {
         assertGroupChatProviderProcessesEnabled();
@@ -759,7 +768,7 @@ Respond with ONLY the summary text, no additional commentary.`;
                 projectRoot: effectiveCwd,
                 agentType: participant.agentId,
                 prompt: summaryPrompt,
-                agentSessionId: participant.agentSessionId, // Resume existing session for context
+                agentSessionId: chat.contextCheckpoint ? undefined : participant.agentSessionId, // Resume existing session for context
                 readOnlyMode: true, // Summary is read-only
                 timeoutMs: 60000, // 60 second timeout for summary
                 // Pinned to the bottom of both ladders, same as a history
