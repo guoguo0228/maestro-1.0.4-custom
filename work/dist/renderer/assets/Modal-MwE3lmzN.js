@@ -571,13 +571,15 @@ To add skills, create \`.claude/skills/<skill-name>/SKILL.md\` files in your pro
 // its movement does not lay out the adjacent labels or change their hit areas.
 function useSelectionTrack(React, value, reveal, enabled = true) {
   const element = React.useRef(null);
+  const bounds = React.useRef(new WeakMap());
   const cleanup = React.useRef(null);
   const measure = React.useCallback(() => {
     const group = element.current;
     if (!group) return;
     const button = group.querySelector(':scope > button[aria-checked="true"],:scope > button[aria-pressed="true"]');
-    if (!button || !button.offsetWidth) { delete group.dataset.trackReady; return; }
-    for (const [name, size] of [['x',button.offsetLeft], ['y',button.offsetTop], ['w',button.offsetWidth], ['h',button.offsetHeight]]) {
+    const rect = button && bounds.current.get(button);
+    if (!rect || !rect[2]) { delete group.dataset.trackReady; return; }
+    for (const [name, size] of [['x',rect[0]], ['y',rect[1]], ['w',rect[2]], ['h',rect[3]]]) {
       const px=size+'px';
       if (group.style.getPropertyValue('--track-'+name)!==px) group.style.setProperty('--track-'+name,px);
     }
@@ -595,7 +597,11 @@ function useSelectionTrack(React, value, reveal, enabled = true) {
     reveal?.(group);
     if (!group || !enabled) return;
     group.dataset.selectionTrack='';
-    const sizes = new ResizeObserver(measure);
+    bounds.current=new WeakMap();
+    const sizes = new ResizeObserver(()=>{
+      for(const child of group.children)bounds.current.set(child,[child.offsetLeft,child.offsetTop,child.offsetWidth,child.offsetHeight]);
+      measure();
+    });
     const observeSizes = () => {
       sizes.disconnect();
       sizes.observe(group);

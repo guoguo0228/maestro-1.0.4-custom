@@ -700,3 +700,9 @@
   [data-conversation-view=team]{animation:maestro-team-view 140ms ease-out;}
   [data-conversation-view=moderator]{animation:maestro-moderator-view 140ms ease-out;}
 }
+
+
+.maestro-transcript-block {content-visibility:auto;contain-intrinsic-block-size:auto 260px;overflow-wrap:inherit;}
+.maestro-transcript-block[data-chat-preview] {white-space:pre-wrap;}
+.maestro-transcript-block:focus-within {content-visibility:visible;}
+@media print {.maestro-transcript-block{content-visibility:visible;contain:none;}}
