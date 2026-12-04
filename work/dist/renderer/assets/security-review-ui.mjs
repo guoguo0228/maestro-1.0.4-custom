@@ -1219,7 +1219,7 @@ function createSecurityReviewUi(deps = {}) {
     });
 
     function buildSwitchButton(checked, ariaLabel, dataAction, onToggle) {
-      return el(doc, 'button', {
+      const button=el(doc, 'button', {
         className: 'msr-switch',
         type: 'button',
         attrs: {
@@ -1228,8 +1228,9 @@ function createSecurityReviewUi(deps = {}) {
           'aria-label': ariaLabel,
           ...(dataAction ? { 'data-msr-action': dataAction } : {}),
         },
-        onClick: () => onToggle(!checked),
+        onClick: () => onToggle(button.getAttribute("aria-checked")!=="true"),
       }, [el(doc, 'span', { className: 'msr-switch-thumb' })]);
+      return button;
     }
 
     function updateSummaryText() {
@@ -1239,7 +1240,23 @@ function createSecurityReviewUi(deps = {}) {
       summaryEl.textContent = `高级（规则与记录 · ${localState.rules.length} 条规则 / ${auditLabel}）`;
     }
 
-    async function saveConfigPatch(patch, options = {}) {
+    let lastZones,lastStorage,warningShell,confirmedRelaxed=Boolean(localState.config.dshRelaxWorkspaceSandbox);
+    let saveTail=Promise.resolve(), editRevision=0;
+    const pendingEdits=[];
+    function saveConfigPatch(patch,options={}){
+      ++editRevision;
+      pendingEdits.push(patch);
+      renderBasicSection();
+      const attempt=saveTail.then(()=>persistConfigPatch(patch,options));
+      const result=attempt.finally(()=>{
+        pendingEdits.splice(pendingEdits.indexOf(patch),1);
+        confirmedRelaxed=Boolean(localState.config.dshRelaxWorkspaceSandbox);
+        renderBasicSection();
+      });
+      saveTail=result.catch(()=>{});
+      return result;
+    }
+    async function persistConfigPatch(patch, options = {}) {
       const broadcastMode = Boolean(options.broadcastMode) && Boolean(patch.defaultPermissionMode);
       const prevConfig = {
         ...localState.config,
@@ -1291,25 +1308,29 @@ function createSecurityReviewUi(deps = {}) {
     }
 
     function renderBasicSection() {
-      basicHost.textContent = '';
+      const config=Object.assign({},localState.config,...pendingEdits);
 
-      const defaultMode = localState.config.defaultPermissionMode === 'full' ? 'full' : 'standard';
-      const workZones = Array.isArray(localState.config.workZones) ? localState.config.workZones : [];
-      const highRiskEnabled = typeof localState.config.highRiskConfirmEnabled === 'boolean'
-        ? localState.config.highRiskConfirmEnabled
-        : (typeof localState.config.autoReviewEnabled === 'boolean'
-          ? localState.config.autoReviewEnabled
-          : Boolean(localState.config.guardianEnabled ?? true));
-      const dshRelaxed = Boolean(localState.config.dshRelaxWorkspaceSandbox);
-      const desktopPath = typeof localState.config.desktopPath === 'string' ? localState.config.desktopPath.trim() : '';
-      const protectedStoragePath = typeof localState.config.protectedStoragePath === 'string'
-        ? localState.config.protectedStoragePath.trim()
+      const defaultMode = config.defaultPermissionMode === 'full' ? 'full' : 'standard';
+      const workZones = Array.isArray(config.workZones) ? config.workZones : [];
+      const highRiskEnabled = typeof config.highRiskConfirmEnabled === 'boolean'
+        ? config.highRiskConfirmEnabled
+        : (typeof config.autoReviewEnabled === 'boolean'
+          ? config.autoReviewEnabled
+          : Boolean(config.guardianEnabled ?? true));
+      const dshRelaxed = Boolean(config.dshRelaxWorkspaceSandbox);
+      const desktopPath = typeof config.desktopPath === 'string' ? config.desktopPath.trim() : '';
+      const protectedStoragePath = typeof config.protectedStoragePath === 'string'
+        ? config.protectedStoragePath.trim()
         : '';
       const desktopAlreadyAdded = Boolean(desktopPath) &&
         workZones.some((entry) => normalizePathForCompare(entry) === normalizePathForCompare(desktopPath));
 
+      const storageNote = protectedStoragePath
+        ? `Maestro 存储目录（${protectedStoragePath}）`
+        : 'Maestro 存储目录';
+      if (!basicHost.querySelector(".msr-seg")) {
       const modeGroup = el(doc, 'div', {
-        className: 'msr-seg',
+        className: 'msr-seg msr-slide',
         attrs: { role: 'group', 'aria-label': '默认访问模式' },
       }, [
         el(doc, 'button', {
@@ -1350,6 +1371,9 @@ function createSecurityReviewUi(deps = {}) {
         ]),
       ]));
 
+      }
+      const zoneKey=JSON.stringify([workZones,desktopPath,protectedStoragePath,localState.configStatusText]);
+      if(zoneKey!==lastZones){
       const zoneInput = el(doc, 'input', {
         className: 'msr-input',
         type: 'text',
@@ -1372,8 +1396,10 @@ function createSecurityReviewUi(deps = {}) {
         text: '添加',
         attrs: { 'data-msr-action': 'add-work-zone' },
         onClick: async () => {
-          const ok = await addZonePath(zoneInput.value);
-          if (ok) zoneInput.value = '';
+          const submitted=zoneInput.value;
+          const ok=await addZonePath(submitted);
+          const input=basicHost.querySelector("[data-msr-input=work-zone]");
+          if(ok && input?.value===submitted) input.value="";
         },
       });
       const browseZoneBtn = el(doc, 'button', {
@@ -1421,10 +1447,7 @@ function createSecurityReviewUi(deps = {}) {
           : [el(doc, 'li', { className: 'msr-chip-item msr-chip-item-empty', text: '暂未添加全局扩展目录（当前仅在各自工作区与群聊目录内直接修改）' })],
       );
 
-      const storageNote = protectedStoragePath
-        ? `Maestro 存储目录（${protectedStoragePath}）`
-        : 'Maestro 存储目录';
-      basicHost.appendChild(el(doc, 'div', {
+      const zoneSection=el(doc, 'div', {
         className: 'msr-section',
         attrs: { 'data-msr-setting': 'work-zones' },
       }, [
@@ -1447,8 +1470,23 @@ function createSecurityReviewUi(deps = {}) {
           browseZoneBtn,
           ...(addDesktopBtn ? [addDesktopBtn] : []),
         ]),
-      ]));
-
+      ]);
+        const old=basicHost.querySelector("[data-msr-setting=work-zones]");
+        if(old){const previous=old.querySelector("input");const focus=doc.activeElement===previous;zoneInput.value=previous.value;old.replaceWith(zoneSection);if(focus)zoneInput.focus({preventScroll:true});}else basicHost.appendChild(zoneSection);lastZones=zoneKey;
+      }
+      if(!warningShell){
+        warningShell=el(doc,"div",{className:"msr-warning-reveal"},[el(doc,"div",{},[el(doc, 'div', {
+            className: 'msr-callout',
+            attrs: {
+              'data-msr-dsh-relax-warning': 'true',
+              role: 'alert',
+            },
+          }, [
+            el(doc, 'strong', { text: '风险提示：已开启放宽沙箱模式（danger-full-access）' }),
+            el(doc, 'div', {
+              text: `Windows 下 DeepSeek Harness / DSH GPT 当前未启用操作系统级文件系统与终端沙箱隔离；系统目录、凭据目录与 ${storageNote} 仅依靠提示词与 Maestro 规则约束，无 OS 级沙箱兜底，建议仅在需要跨工作区修改时临时开启。`,
+            }),
+          ])])]);
       basicHost.appendChild(el(doc, 'div', {
         className: 'msr-section',
         attrs: { 'data-msr-setting': 'high-risk-confirm' },
@@ -1493,21 +1531,16 @@ function createSecurityReviewUi(deps = {}) {
             (next) => saveConfigPatch({ dshRelaxWorkspaceSandbox: next }),
           ),
         ]),
-        ...(dshRelaxed ? [
-          el(doc, 'div', {
-            className: 'msr-callout',
-            attrs: {
-              'data-msr-dsh-relax-warning': 'true',
-              role: 'alert',
-            },
-          }, [
-            el(doc, 'strong', { text: '风险提示：已开启放宽沙箱模式（danger-full-access）' }),
-            el(doc, 'div', {
-              text: `Windows 下 DeepSeek Harness / DSH GPT 当前未启用操作系统级文件系统与终端沙箱隔离；系统目录、凭据目录与 ${storageNote} 仅依靠提示词与 Maestro 规则约束，无 OS 级沙箱兜底，建议仅在需要跨工作区修改时临时开启。`,
-            }),
-          ]),
-        ] : []),
+        warningShell,
       ]));
+      }
+      for(const button of basicHost.querySelectorAll("[data-msr-default-mode]"))button.setAttribute("aria-pressed",String(button.dataset.msrDefaultMode===defaultMode));
+      basicHost.querySelector("[data-msr-action=toggle-high-risk]").setAttribute("aria-checked",String(highRiskEnabled));
+      basicHost.querySelector("[data-msr-action=toggle-dsh-relax-sandbox]").setAttribute("aria-checked",String(dshRelaxed));
+      const showWarning=dshRelaxed || Boolean(confirmedRelaxed);
+      warningShell.dataset.visible=String(showWarning);warningShell.inert=!showWarning;warningShell.setAttribute("aria-hidden",String(!showWarning));
+      warningShell.querySelector(".msr-callout").dataset.msrDshRelaxWarning=String(showWarning);
+      if(lastStorage!==storageNote){warningShell.querySelector(".msr-callout > div").textContent=`Windows 下 DeepSeek Harness / DSH GPT 当前未启用操作系统级文件系统与终端沙箱隔离；系统目录、凭据目录与 ${storageNote} 仅依靠提示词与 Maestro 规则约束，无 OS 级沙箱兜底，建议仅在需要跨工作区修改时临时开启。`;lastStorage=storageNote;}
     }
 
     function renderRulesSection() {
@@ -1644,13 +1677,14 @@ function createSecurityReviewUi(deps = {}) {
     }
 
     async function refreshData(options = {}) {
+      const revision=editRevision;
       const includeAudit = options.includeAudit !== undefined ? Boolean(options.includeAudit) : true;
       const fetchPolicy = securityApi?.getPolicy || securityApi?.getConfig;
       const [cfg, rules] = await Promise.all([
         typeof fetchPolicy === 'function' ? fetchPolicy() : null,
         typeof securityApi?.listRules === 'function' ? securityApi.listRules() : null,
       ]);
-      if (cfg) {
+      if (cfg && revision===editRevision && !pendingEdits.length) {
         const zones = Array.isArray(cfg.workZones)
           ? cfg.workZones
           : (Array.isArray(cfg.workDirs) ? cfg.workDirs : []);
@@ -1673,6 +1707,7 @@ function createSecurityReviewUi(deps = {}) {
           protectedStoragePath: typeof cfg.protectedStoragePath === 'string' ? cfg.protectedStoragePath.trim() : '',
         };
         localState.configStatusText = '';
+        confirmedRelaxed=Boolean(localState.config.dshRelaxWorkspaceSandbox);
         syncDefaultPermissionModeGlobal(mode, false);
         syncSecurityPolicyGlobals(win, localState.config);
       }
