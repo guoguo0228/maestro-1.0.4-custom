@@ -93,16 +93,58 @@ function parseEffortRejection(text) {
     }
     return { value: match[1], model: match[2], supported };
 }
+function normalizeEffortToken(rawValue, maxLength) {
+    if (typeof rawValue !== 'string')
+        return null;
+    const trimmed = rawValue.trim();
+    if (!trimmed ||
+        trimmed.length > maxLength ||
+        /[\x00-\x1F\x7F\s{}[\]"'`\\=:]/.test(trimmed) ||
+        /\[redacted\]|\[diagnostic truncated/i.test(trimmed)) {
+        return null;
+    }
+    return trimmed;
+}
+function normalizeStructuredEffortRejection(candidate) {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate))
+        return null;
+    const value = normalizeEffortToken(candidate.value, 64);
+    if (!value)
+        return null;
+    const model = normalizeEffortToken(candidate.model, 128) ?? '';
+    const supported = [];
+    if (Array.isArray(candidate.supported)) {
+        for (const item of candidate.supported) {
+            if (supported.length >= 20)
+                break;
+            const token = normalizeEffortToken(item, 64);
+            if (token)
+                supported.push(token);
+        }
+    }
+    return { value, model, supported };
+}
 /**
  * The refusal carried by an agent error, or `null` when it carries none.
  *
- * Reads the raw provider output as well as the message. A parser that maps an
- * exit to a generic message ("Agent exited with code 1", as Copilot's does)
- * keeps the provider's own words only in `raw`.
+ * Reads structured `parsedJson.effortRejection` metadata as well as text in
+ * `message` / `raw`. A parser that maps an exit to a generic message
+ * ("Agent exited with code 1", as Copilot's does) keeps the provider's own
+ * words only in `raw` or structured fields.
  */
 function parseAgentErrorEffortRejection(error) {
     if (!error)
         return null;
+    for (const candidate of [
+        error.parsedJson?.effortRejection,
+        error.parsedJson?.error?.effortRejection,
+        error.parsedJson?.result?.effortRejection,
+        error.effortRejection,
+    ]) {
+        const structured = normalizeStructuredEffortRejection(candidate);
+        if (structured)
+            return structured;
+    }
     for (const text of [error.message, error.raw?.errorLine, error.raw?.stderr, error.raw?.stdout]) {
         const rejection = parseEffortRejection(text);
         if (rejection)

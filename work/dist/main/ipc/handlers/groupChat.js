@@ -67,6 +67,8 @@ const group_chat_queue_1 = require("../../group-chat/group-chat-queue");
 // Group chat moderator imports
 const group_chat_moderator_1 = require("../../group-chat/group-chat-moderator");
 Object.defineProperty(exports, "sendToModerator", { enumerable: true, get: function () { return group_chat_moderator_1.sendToModerator; } });
+const group_chat_notices_1 = require("../../group-chat/group-chat-notices");
+const { randomUUID } = require("node:crypto");
 // Group chat agent imports
 const group_chat_agent_1 = require("../../group-chat/group-chat-agent");
 // Group chat router imports
@@ -469,6 +471,10 @@ function registerGroupChatHandlers(deps) {
         assertGroupChatProviderProcessesEnabled();
         permissionMode = newMessageMode(readOnly, permissionMode);
         readOnly = permissionMode === 'readonly';
+        // Every accepted send gets a stable id, even the legacy direct-invoke
+        // path that predates the execution queue. It is the user-turn dedupe key
+        // and the turnId for a moderator-start failure notice.
+        const stableMessageId = messageId || ('direct:' + Date.now() + ':' + randomUUID());
         logger_1.logger.info(`[GroupChat:Debug] ========== USER MESSAGE RECEIVED ==========`);
         logger_1.logger.info(`[GroupChat:Debug] Group Chat ID: ${id}`);
         logger_1.logger.info(`[GroupChat:Debug] Message: "${message.substring(0, 200)}${message.length > 200 ? '...' : ''}"`);
@@ -481,15 +487,38 @@ function registerGroupChatHandlers(deps) {
             throw Object.assign(new Error(!chat ? 'Group chat not found: ' + id : '群聊进程服务尚未就绪。'), {code:'GROUP_CHAT_UNAVAILABLE'});
         logger_1.logger.info(`[GroupChat:Debug] Process manager available: ${!!processManager}`);
         logger_1.logger.info(`[GroupChat:Debug] Agent detector available: ${!!agentDetector}`);
-        // Auto-restart moderator if it exited (e.g., after completing a turn)
-        if (!(0, group_chat_moderator_1.isModeratorActive)(id) && processManager) {
-            logger_1.logger.info(`[GroupChat:Debug] Moderator not active, auto-restarting...`);
-            await (0, group_chat_moderator_1.spawnModerator)(chat, processManager);
-            logger_1.logger.info(`[GroupChat:Debug] Moderator auto-restarted`);
+        try {
+            // Auto-restart moderator if it exited (e.g., after completing a turn)
+            if (!(0, group_chat_moderator_1.isModeratorActive)(id) && processManager) {
+                logger_1.logger.info(`[GroupChat:Debug] Moderator not active, auto-restarting...`);
+                await (0, group_chat_moderator_1.spawnModerator)(chat, processManager);
+                logger_1.logger.info(`[GroupChat:Debug] Moderator auto-restarted`);
+            }
+            // Route through the user message router which handles logging and forwarding
+            await (0, group_chat_router_1.routeUserMessage)(id, message, processManager ?? undefined, agentDetector ?? undefined,
+                readOnly, images, undefined, undefined, permissionMode, stableMessageId);
         }
-        // Route through the user message router which handles logging and forwarding
-        await (0, group_chat_router_1.routeUserMessage)(id, message, processManager ?? undefined, agentDetector ?? undefined,
-            readOnly, images, undefined, undefined, permissionMode, messageId);
+        catch (error) {
+            // A user stop is not a start failure; do not leave a misleading
+            // "moderator did not start" line in the transcript.
+            if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR')
+                throw error;
+            // The router persists the specific spawn failure; this catch covers
+            // failures before it reaches the router (missing chat/process/agent).
+            // The shared messageId makes the two sites idempotent: whichever
+            // runs first wins and the other is dropped as a duplicate.
+            await (0, group_chat_notices_1.postRoomNotice)(id, {
+                kind: 'moderator-spawn-failed',
+                turnId: stableMessageId,
+                terminal: true,
+                content: '❌ 主持人本轮没有启动：' +
+                    (error instanceof Error ? error.message : String(error)) +
+                    '。未派发任何参与者任务。请稍后重试。',
+            }, {
+                emitMessage: (chatId, notice) => exports.groupChatEmitters.emitMessage?.(chatId, notice),
+            }).catch(() => { });
+            throw error;
+        }
         logger_1.logger.info(`[GroupChat:Debug] User message routed to moderator`);
         logger_1.logger.info(`[GroupChat:Debug] ===========================================`);
         logger_1.logger.debug(`Sent message to moderator in ${id}`, LOG_CONTEXT, {
@@ -574,7 +603,7 @@ function registerGroupChatHandlers(deps) {
         logger_1.logger.info(`Auto Run complete for participant ${participantName} in ${groupChatId}`, LOG_CONTEXT);
         const processManager = getProcessManager();
         // Log the autorun summary as the participant's response
-        await (0, group_chat_router_1.routeAgentResponse)(groupChatId, participantName, summary, processManager ?? undefined);
+        await (0, group_chat_router_1.routeAgentResponse)(groupChatId, participantName, summary, processManager ?? undefined, 'auto');
         // Reset participant state to idle (mirrors what exit-listener does for regular participants).
         // Without this the participant card stays "Working" because no process exit fires for
         // autorun participants (the batch runs in a separate Maestro session, not a group-chat session).
@@ -874,18 +903,21 @@ Respond with ONLY the summary text, no additional commentary.`;
     (0, group_chat_queue_1.installGroupChatQueue)({
         broadcast: (groupChatId, state) => safeSend('groupChat:queueState', groupChatId, state),
         send: sendUserMessageToModerator,
-        postSystemMessage: async (groupChatId, content) => {
+        postSystemMessage: async (groupChatId, content, options = {}) => {
             // Same path a normal system message takes: write to the chat's own log
             // and tell every client, so the warning survives a reload rather than
-            // living only in whichever renderer happened to be open.
-            const chat = await (0, group_chat_storage_1.loadGroupChat)(groupChatId);
-            if (!chat)
-                return;
-            await (0, group_chat_log_1.appendToLog)(chat.logPath, 'system', content);
-            exports.groupChatEmitters.emitMessage?.(groupChatId, {
-                timestamp: new Date().toISOString(),
-                from: 'system',
+            // living only in whichever renderer happened to be open. The queue
+            // passes the item id so a retry cannot duplicate the line.
+            await (0, group_chat_notices_1.postRoomNotice)(groupChatId, {
+                kind: 'queue-send-failed',
+                turnId: options.messageId || `room:${groupChatId}:queue`,
+                messageId: options.messageId
+                    ? `notice:queue-send-failed:${options.messageId}`
+                    : undefined,
+                terminal: false,
                 content,
+            }, {
+                emitMessage: (chatId, message) => exports.groupChatEmitters.emitMessage?.(chatId, message),
             });
         },
         // Absent means nothing has run yet, which is idle.

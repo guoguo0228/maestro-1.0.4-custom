@@ -9,6 +9,9 @@ const capability_snapshot_1 = require("../agents/capability-snapshot");
 const effortRejection_1 = require("../../shared/effortRejection");
 const modelTiers_1 = require("../../shared/modelTiers");
 const sentry_1 = require("../utils/sentry");
+const { sanitizeAgentErrorPayload } = require("../process-manager/utils/stderrSummary");
+const { resolveGroupChatTurnKey, GROUP_CHAT_MODERATOR_NAME } = require("../group-chat/group-chat-turn-metrics");
+const { postRoomNotice } = require("../group-chat/group-chat-notices");
 /**
  * Sets up the agent-error listener.
  * Handles logging and forwarding of agent errors to renderer.
@@ -34,7 +37,10 @@ const sentry_1 = require("../utils/sentry");
 function setupErrorListener(processManager, deps, flushPendingData) {
     const { safeSend, logger } = deps;
     // Handle agent errors (auth expired, token exhaustion, rate limits, etc.)
-    processManager.on('agent-error', (sessionId, agentError) => {
+    processManager.on('agent-error', (sessionId, rawAgentError) => {
+        // Defence in depth: ExitHandler/StderrHandler already sanitize, but this
+        // is the last boundary before both the logger and the renderer IPC.
+        const agentError = sanitizeAgentErrorPayload(rawAgentError);
         logger.info(`Agent error detected: ${agentError.type}`, 'AgentError', {
             sessionId,
             agentId: agentError.agentId,
@@ -42,6 +48,16 @@ function setupErrorListener(processManager, deps, flushPendingData) {
             message: agentError.message,
             recoverable: agentError.recoverable,
         });
+        // Group-chat errors get one canonical `groupChat:message` (same
+        // messageId/timestamp as chat.log) from the notice writer. The renderer
+        // is told not to append its own temporary copy. `session_not_found` is
+        // excluded: the renderer suppresses it and the exit listener owns the
+        // one-shot recovery and its notices.
+        const groupChatTurn = resolveGroupChatTurnKey(sessionId);
+        const diagnosticGroupChat = Boolean(groupChatTurn) && agentError?.type !== 'session_not_found';
+        const forwardedAgentError = diagnosticGroupChat
+            ? { ...agentError, canonicalNoticeEmitted: true }
+            : agentError;
         // The output that led up to this error is still sitting in the data
         // listener's coalescing buffer, and it has to reach the renderer first.
         // The renderer reads any `process:data` that lands after an error as the
@@ -54,7 +70,29 @@ function setupErrorListener(processManager, deps, flushPendingData) {
         // `agent-error` handler of the data listener's own, so the order does not
         // hang on which listener happened to register first.
         flushPendingData(sessionId);
-        safeSend('agent:error', sessionId, agentError);
+        safeSend('agent:error', sessionId, forwardedAgentError);
+        if (diagnosticGroupChat) {
+            const role = groupChatTurn.participantName === GROUP_CHAT_MODERATOR_NAME
+                ? 'Moderator'
+                : groupChatTurn.participantName;
+            const content = `⚠️ ${role} error: ${agentError?.message ?? 'Unknown error'}`;
+            void postRoomNotice(groupChatTurn.groupChatId, {
+                kind: 'agent-error',
+                turnId: sessionId,
+                terminal: true,
+                emit: true,
+                content,
+            }, {
+                emitMessage: deps.groupChatEmitters?.emitMessage?.bind(deps.groupChatEmitters),
+                loadGroupChat: deps.groupChatStorage?.loadGroupChat,
+            }).catch((error) => {
+                logger.warn('[GroupChat] Could not persist agent-error notice', 'AgentError', {
+                    sessionId,
+                    groupChatId: groupChatTurn.groupChatId,
+                    error: String(error),
+                });
+            });
+        }
         const effortRejection = (0, effortRejection_1.parseAgentErrorEffortRejection)(agentError);
         if (effortRejection &&
             agentError.agentId &&

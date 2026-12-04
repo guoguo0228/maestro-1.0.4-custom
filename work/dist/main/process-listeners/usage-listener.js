@@ -27,7 +27,7 @@ function setupUsageListener(processManager, deps) {
         // below are a CONTEXT snapshot (how full the window is right now), which
         // is a different fact from how many tokens the turn burned - only the
         // ledger can answer the second one, and the chat's totals need it.
-        if (isGroupChatSession) {
+        if (isGroupChatSession && usageStats.statsEligible !== false) {
             (0, group_chat_turn_metrics_1.recordGroupChatTurnUsage)(sessionId, usageStats);
         }
         // Handle group chat participant usage - update participant stats
@@ -38,7 +38,7 @@ function setupUsageListener(processManager, deps) {
             const { groupChatId, participantName } = participantUsageInfo;
             // Calculate context usage percentage using agent-specific logic
             // Note: For group chat, we don't have agent type here, defaults to Claude behavior
-            const totalContextTokens = usageAggregator.calculateContextTokens(usageStats);
+            const totalContextTokens = usageAggregator.calculateContextTokens(usageStats, usageStats.agentType);
             const effectiveWindow = usageStats.contextWindow > 0 ? usageStats.contextWindow : agentConstants_1.FALLBACK_CONTEXT_WINDOW;
             // Skip update if values are accumulated (total > window) from multi-tool turns
             const contextUsage = totalContextTokens <= effectiveWindow
@@ -75,7 +75,7 @@ function setupUsageListener(processManager, deps) {
             const groupChatId = moderatorUsageMatch[1];
             // Calculate context usage percentage using agent-specific logic
             // Note: Moderator is typically Claude, defaults to Claude behavior
-            const totalContextTokens = usageAggregator.calculateContextTokens(usageStats);
+            const totalContextTokens = usageAggregator.calculateContextTokens(usageStats, usageStats.agentType);
             const effectiveWindow = usageStats.contextWindow > 0 ? usageStats.contextWindow : agentConstants_1.FALLBACK_CONTEXT_WINDOW;
             // Skip context update if values are accumulated (total > window) from multi-tool turns.
             // When accumulated, emit with contextUsage/tokenCount as -1 so the handler

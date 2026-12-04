@@ -119,7 +119,14 @@ function rollUpGroup(sessions, data) {
         }
         const usage = data.bySessionTokens?.[session.id];
         if (usage) {
-            tokens.inputTokens += usage.inputTokens;
+            // Codex/Antigravity report cacheRead inside input; strip it here so
+            // totalTokens() below counts each token once. `usage.agentType` also
+            // covers deleted-agent stand-ins, which have no session.toolType.
+            const agentType = usage.agentType || session.toolType;
+            const cacheReadIsSubset = agentType === 'codex' || agentType === 'antigravity';
+            tokens.inputTokens += cacheReadIsSubset
+                ? Math.max(0, usage.inputTokens - usage.cacheReadTokens)
+                : usage.inputTokens;
             tokens.outputTokens += usage.outputTokens;
             tokens.cacheReadTokens += usage.cacheReadTokens;
             tokens.cacheCreationTokens += usage.cacheCreationTokens;

@@ -62,6 +62,7 @@ function wireProcessListeners(deps) {
         sessionRecovery: {
             needsSessionRecovery: session_recovery_1.needsSessionRecovery,
             initiateSessionRecovery: session_recovery_1.initiateSessionRecovery,
+            detectSessionRecoverySignals: session_recovery_1.detectSessionRecoverySignals,
         },
         outputBuffer: {
             appendToGroupChatBuffer: output_buffer_1.appendToGroupChatBuffer,

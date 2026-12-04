@@ -1500,16 +1500,44 @@ const patternRegistry = new Map([
     ['grok', GROK_ERROR_PATTERNS],
     ['antigravity', ANTIGRAVITY_ERROR_PATTERNS],
     ['deepseek-harness', {
-            session_not_found: [{
+            session_not_found: [
+                {
                     pattern: /session "[^"]+" does not exist; omit --session-id/i,
                     message: 'DeepSeek Harness 找不到这次会话，请新建对话后重试。',
                     recoverable: true,
-                }],
+                },
+                {
+                    pattern: /\bwas recorded in\b.+,\s*not\b/i,
+                    message: 'DeepSeek Harness 会话录制目录与当前工作目录不一致，需重置会话后重试。',
+                    recoverable: true,
+                },
+            ],
             auth_expired: [{
                     pattern: /\bunauthorized\b|\binvalid_api_key\b|authentication failed/i,
                     message: 'DeepSeek Harness 身份验证失败，请在其桌面应用中检查账号或模型提供方设置。',
                     recoverable: true,
                 }],
+            // The Harness itself is provider-agnostic: it forwards whatever the
+            // configured provider answered. These two groups classify the limit
+            // wording every provider uses, so a paused turn lands on Maestro's
+            // normal rate-limit / quota path instead of `unknown`.
+            rate_limited: [
+                {
+                    // A bare "429" is not enough: line counts, file names and
+                    // ports carry it in ordinary output. Require a rate-limit
+                    // phrase, or HTTP/protocol context around the number.
+                    pattern: /rate[\s_-]?limit|too many requests|(?:http|status|error|code|api|request)\D{0,12}\b429\b|\b429\b\D{0,24}(?:too many|rate|throttl|retry)/i,
+                    message: 'DeepSeek Harness 被提供方限流，请稍后重试。',
+                    recoverable: true,
+                },
+            ],
+            token_exhaustion: [
+                {
+                    pattern: /usage[\s-]?limit|quota\b[^.]*\b(?:exceeded|exhausted)|(?:exceeded|exhausted)\b[^.]*\bquota|insufficient.*(?:balance|quota|credit)|out of (?:credits|tokens)|余额不足/i,
+                    message: 'DeepSeek Harness 配额已用尽，请等待重置后再试。',
+                    recoverable: true,
+                },
+            ],
         }],
 ]);
 /**

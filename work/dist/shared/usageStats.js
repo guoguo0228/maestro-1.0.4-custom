@@ -76,7 +76,10 @@ function aggregateUsage(records) {
         if (!hasUsage(usageStats))
             continue;
         const u = usageStats;
-        agg.inputTokens += u.inputTokens || 0;
+        const cacheInside = u.cacheReadIsSubsetOfInput === true || /codex/i.test(model || '');
+        agg.inputTokens += cacheInside
+            ? Math.max(0, (u.inputTokens || 0) - (u.cacheReadInputTokens || 0))
+            : (u.inputTokens || 0);
         agg.outputTokens += u.outputTokens || 0;
         agg.cacheReadInputTokens += u.cacheReadInputTokens || 0;
         agg.cacheCreationInputTokens += u.cacheCreationInputTokens || 0;
@@ -109,7 +112,13 @@ function aggregateUsage(records) {
 function aggregateRangeUsage(bySessionTokens, modelForSession) {
     const agg = { ...emptyAggregate(), pricedQueries: 0 };
     for (const [sessionId, totals] of Object.entries(bySessionTokens ?? {})) {
-        agg.inputTokens += totals.inputTokens;
+        // Codex/Antigravity store cacheRead INSIDE input; DSH/Claude keep it
+        // separate. Normalize before summing so the range total counts each
+        // token once.
+        const cacheInside = totals.agentType === 'codex' || totals.agentType === 'antigravity';
+        agg.inputTokens += cacheInside
+            ? Math.max(0, totals.inputTokens - totals.cacheReadTokens)
+            : totals.inputTokens;
         agg.outputTokens += totals.outputTokens;
         agg.cacheReadInputTokens += totals.cacheReadTokens;
         agg.cacheCreationInputTokens += totals.cacheCreationTokens;
@@ -121,12 +130,13 @@ function aggregateRangeUsage(bySessionTokens, modelForSession) {
         }
         if (!modelForSession)
             continue;
+        const model = modelForSession(sessionId) || (totals.agentType === 'codex' ? 'gpt-5-codex' : undefined);
         const estimated = (0, modelPricing_1.calculateModelCost)({
             inputTokens: totals.inputTokens,
             outputTokens: totals.outputTokens,
             cacheReadTokens: totals.cacheReadTokens,
             cacheCreationTokens: totals.cacheCreationTokens,
-        }, modelForSession(sessionId));
+        }, model);
         agg.costUsd += estimated;
         if (estimated > 0)
             agg.costEstimated = true;

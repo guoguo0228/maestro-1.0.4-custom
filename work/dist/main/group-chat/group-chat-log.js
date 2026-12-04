@@ -49,6 +49,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.escapeContent = escapeContent;
 exports.unescapeContent = unescapeContent;
+exports.formatLogLine = formatLogLine;
 exports.appendToLog = appendToLog;
 exports.readLog = readLog;
 exports.saveImage = saveImage;
@@ -98,7 +99,53 @@ function unescapeContent(escaped) {
     });
 }
 /**
- * Appends a message to the chat log file.
+ * Build one pipe-delimited chat-log line, including the trailing newline.
+ *
+ * Exported so the shutdown path (quit-handler) can write exactly the same
+ * format synchronously with `appendFileSync`, and so tests can assert the
+ * on-disk shape without spawning a process.
+ */
+function formatLogLine(timestamp, from, content, readOnly, imageFilenames, turn = {}) {
+    const escapedContent = escapeContent(String(content ?? ''));
+    // Format: TIMESTAMP|FROM|CONTENT[|readOnly][|images:file1,file2,...]
+    let line = `${timestamp}|${from}|${escapedContent}`;
+    if (readOnly) {
+        line += '|readOnly';
+    }
+    if (imageFilenames && imageFilenames.length > 0) {
+        line += `|images:${imageFilenames.join(',')}`;
+    }
+    if (turn && turn.messageId) line += '|messageId:' + encodeURIComponent(turn.messageId);
+    if (turn && ['standard', 'readonly', 'full'].includes(turn.permissionMode)) line += '|mode:' + turn.permissionMode;
+    return line + '\n';
+}
+/**
+ * One append chain per log file.
+ *
+ * Multiple callers write the same chat.log concurrently (user message,
+ * moderator response, participant response, system notices). Each append is
+ * small, but without a chain two async `appendFile` calls can complete out of
+ * call order, which reorders the transcript. Keying by path also keeps two
+ * rooms independent.
+ */
+const appendQueues = new Map();
+function enqueueAppend(logPath, task) {
+    const previous = appendQueues.get(logPath) || Promise.resolve();
+    const run = previous.then(task);
+    const tail = run.then(() => undefined, () => undefined);
+    appendQueues.set(logPath, tail);
+    tail.then(() => {
+        if (appendQueues.get(logPath) === tail)
+            appendQueues.delete(logPath);
+    });
+    return run;
+}
+/**
+ * Append a message to the chat log file.
+ *
+ * Returns the timestamp written into the line, so a caller that also
+ * broadcasts the message can use one timestamp for both the log and the live
+ * event (no "the event says 12:00:01, the log says 12:00:02" drift).
  *
  * @param logPath - Path to the log file
  * @param from - Sender name (user, moderator, or participant name)
@@ -108,22 +155,14 @@ function unescapeContent(escaped) {
  */
 async function appendToLog(logPath, from, content, readOnly, imageFilenames, turn = {}) {
     const timestamp = new Date().toISOString();
-    const escapedContent = escapeContent(content);
-    // Format: TIMESTAMP|FROM|CONTENT[|readOnly][|images:file1,file2,...]
-    let line = `${timestamp}|${from}|${escapedContent}`;
-    if (readOnly) {
-        line += '|readOnly';
-    }
-    if (imageFilenames && imageFilenames.length > 0) {
-        line += `|images:${imageFilenames.join(',')}`;
-    }
-    if (turn.messageId) line += '|messageId:' + encodeURIComponent(turn.messageId);
-    if (['standard', 'readonly', 'full'].includes(turn.permissionMode)) line += '|mode:' + turn.permissionMode;
-    line += '\n';
-    // Ensure directory exists
-    await fs.mkdir(path.dirname(logPath), { recursive: true });
-    // Append to file
-    await fs.appendFile(logPath, line, 'utf-8');
+    const line = formatLogLine(timestamp, from, content, readOnly, imageFilenames, turn);
+    return enqueueAppend(logPath, async () => {
+        // Ensure directory exists
+        await fs.mkdir(path.dirname(logPath), { recursive: true });
+        // Append to file
+        await fs.appendFile(logPath, line, 'utf-8');
+        return timestamp;
+    });
 }
 /**
  * Reads and parses the chat log file.

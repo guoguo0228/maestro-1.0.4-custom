@@ -3,6 +3,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OpencodeServerSpawner = void 0;
 const logger_1 = require("../../utils/logger");
+const stderrSummary_1 = require("../utils/stderrSummary");
 const parsers_1 = require("../../parsers");
 const sentry_1 = require("../../utils/sentry");
 const StdoutHandler_1 = require("../handlers/StdoutHandler");
@@ -145,14 +146,14 @@ class OpencodeServerSpawner {
         if (managedProcess.errorEmitted)
             return;
         managedProcess.errorEmitted = true;
-        this.emitter.emit('agent-error', managedProcess.sessionId, {
+        this.emitter.emit('agent-error', managedProcess.sessionId, (0, stderrSummary_1.sanitizeAgentErrorPayload)({
             type: 'agent_crashed',
             message: `OpenCode server error: ${err instanceof Error ? err.message : String(err)}`,
             recoverable: true,
             agentId: managedProcess.toolType,
             sessionId: managedProcess.sessionId,
             timestamp: Date.now(),
-        });
+        }));
     }
     abortActiveSession(managedProcess) {
         const client = managedProcess.opencodeClient;

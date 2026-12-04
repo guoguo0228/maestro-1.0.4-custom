@@ -46,6 +46,18 @@ const COVERAGE_BY_AGENT = {
     codex: 'partial',
     'copilot-cli': 'partial',
 };
+/**
+ * Agents whose per-turn usage Maestro records into `query_events` but whose
+ * provider ships no on-disk transcript this accessor could re-read. Their
+ * totals are rebuilt from the recorded turn events instead (see
+ * `loadEventBreakdowns`), which is also the only source that includes turns run
+ * over SSH.
+ *
+ * The gate is still `getSessionStorage(agentId) === null`: if a provider ever
+ * ships a transcript adapter, the event fallback steps aside for that provider
+ * and cannot double count its sessions.
+ */
+const EVENT_COVERED_AGENTS = new Set(['antigravity', 'deepseek-harness']);
 /** How long collected breakdowns stay fresh in memory before a re-collect. */
 const MEMO_TTL_MS = 30000;
 /**
@@ -93,14 +105,21 @@ function enumerateAgentProjects() {
     for (const ev of events) {
         if (!ev.projectPath)
             continue;
+        // Event-covered agents have no transcript to read, but they ARE counted
+        // from `query_events` (SSH turns included), so neither "unsupported"
+        // nor "remote projects left out" applies to them. If an adapter ships
+        // later it takes over, and the normal transcript rules apply again.
+        const eventCovered = EVENT_COVERED_AGENTS.has(ev.agentType) &&
+            !(0, agents_1.getSessionStorage)(ev.agentType);
         if (ev.isRemote) {
-            remote.add(`${ev.agentType}|${ev.projectPath}`);
+            if (!eventCovered)
+                remote.add(`${ev.agentType}|${ev.projectPath}`);
             continue;
         }
         if (!(0, agents_1.getSessionStorage)(ev.agentType)) {
             // The terminal is not an agent with a model behind it; leaving it
             // out is not a gap in the totals.
-            if (ev.agentType !== 'terminal')
+            if (ev.agentType !== 'terminal' && !eventCovered)
                 unsupported.add(ev.agentType);
             continue;
         }
@@ -150,7 +169,7 @@ function sumModels(byModel) {
  * reduced to the fresh part so every provider's token fields add up the same
  * way: `input + output + cacheRead + cacheCreation` counts each token once.
  */
-const CACHE_READ_INSIDE_INPUT = new Set(['codex']);
+const CACHE_READ_INSIDE_INPUT = new Set(['codex', 'antigravity']);
 /**
  * Rewrite one model bucket so its input is fresh tokens only. The cost was
  * computed from the provider's own counts (with subset-aware pricing) before
@@ -386,7 +405,10 @@ function aggregate(all, query, excluded = noExclusions(), nowMs = Date.now(), st
             timeline.set(bStart, tb);
         }
         tb.sessionCount++;
-        coverageByAgent[s.agentType] = COVERAGE_BY_AGENT[s.agentType] ?? 'unsupported';
+        // The breakdown's own coverage wins: event-derived sessions carry
+        // `events` (they have no transcript), transcript sessions carry the
+        // provider's static coverage.
+        coverageByAgent[s.agentType] = s.coverage ?? COVERAGE_BY_AGENT[s.agentType] ?? 'unsupported';
         for (const m of s.byModel) {
             addModelToTotals(totals, m);
             addModelToTotals(group(byAgent, s.agentType, (0, agentMetadata_1.getAgentDisplayName)(s.agentType)).total, m);
@@ -575,17 +597,188 @@ async function loadBreakdowns(force) {
     }
 }
 /**
+ * Rebuild per-session breakdowns from recorded `query_events` rows, for agents
+ * with no transcript storage. One breakdown per session: `sessionCount` must
+ * not grow with the number of turns, and the aggregate's own window filter
+ * keeps a session's contribution on the turns that actually fall inside it.
+ *
+ * Cost stays at zero and is NOT rate-table estimated: Antigravity is
+ * subscription-billed and DeepSeek Harness routes through an arbitrary
+ * provider, so a Sonnet-rate guess would be invented spend. Callers surface the
+ * `events` coverage instead.
+ */
+function buildEventBreakdowns(rows, sessionsById = new Map(), query = {}) {
+    const bySession = new Map();
+    for (const row of rows) {
+        if (!row || typeof row.sessionId !== 'string' || typeof row.agentType !== 'string')
+            continue;
+        if (typeof row.startTime !== 'number' || !Number.isFinite(row.startTime))
+            continue;
+        if (query.sinceMs !== undefined && row.startTime < query.sinceMs)
+            continue;
+        if (query.untilMs !== undefined && row.startTime > query.untilMs)
+            continue;
+        let agg = bySession.get(row.sessionId);
+        if (!agg) {
+            agg = {
+                sessionId: row.sessionId,
+                agentType: row.agentType,
+                projectPath: row.projectPath,
+                inputTokens: 0,
+                outputTokens: 0,
+                cacheReadTokens: 0,
+                cacheCreationTokens: 0,
+                pricedQueries: 0,
+                user: 0,
+                auto: 0,
+                lastStart: 0,
+            };
+            bySession.set(row.sessionId, agg);
+        }
+        if (!agg.projectPath && row.projectPath)
+            agg.projectPath = row.projectPath;
+        const rowInputTokens = row.inputTokens || 0;
+        const rowCacheReadTokens = row.cacheReadTokens || 0;
+        // Event rows are provider-native: Codex/Antigravity put cache INSIDE
+        // input. Normalize to fresh input here so the Tokens tab, export and
+        // CLI agree with the transaction-breakdown path (v8 already does this
+        // for transcripts) and never add the cache twice.
+        agg.inputTokens += CACHE_READ_INSIDE_INPUT.has(row.agentType)
+            ? Math.max(0, rowInputTokens - rowCacheReadTokens)
+            : rowInputTokens;
+        agg.outputTokens += row.outputTokens || 0;
+        agg.cacheReadTokens += row.cacheReadTokens || 0;
+        agg.cacheCreationTokens += row.cacheCreationTokens || 0;
+        // Same definition as the per-agent aggregation: a turn that reported
+        // ANY usage is priced; a turn with no usage columns is not.
+        if (row.inputTokens != null ||
+            row.outputTokens != null ||
+            row.cacheReadTokens != null ||
+            row.cacheCreationTokens != null ||
+            row.costUsd != null) {
+            agg.pricedQueries++;
+        }
+        if (row.source === 'auto')
+            agg.auto++;
+        else
+            agg.user++;
+        if (row.startTime > agg.lastStart)
+            agg.lastStart = row.startTime;
+    }
+    const breakdowns = [];
+    for (const agg of bySession.values()) {
+        if (agg.pricedQueries === 0)
+            continue;
+        const session = sessionsById.get(agg.sessionId);
+        const model = session && typeof session.customModel === 'string' ? session.customModel : '';
+        // Only claim a source when every counted turn agrees. A mixed session
+        // has no single origin, and guessing one would move tokens between the
+        // user/Auto Run split.
+        const origin = agg.auto === 0 && agg.user > 0
+            ? 'user'
+            : agg.user === 0 && agg.auto > 0
+                ? 'auto'
+                : undefined;
+        breakdowns.push({
+            sessionId: agg.sessionId,
+            agentType: agg.agentType,
+            projectPath: agg.projectPath,
+            accountKey: tokenUsage_1.DEFAULT_ACCOUNT_KEY,
+            timestampMs: agg.lastStart,
+            origin,
+            byModel: [
+                {
+                    model,
+                    inputTokens: agg.inputTokens,
+                    outputTokens: agg.outputTokens,
+                    cacheReadTokens: agg.cacheReadTokens,
+                    cacheCreationTokens: agg.cacheCreationTokens,
+                    costUsd: 0,
+                    costEstimated: false,
+                },
+            ],
+            inputTokens: agg.inputTokens,
+            outputTokens: agg.outputTokens,
+            cacheReadTokens: agg.cacheReadTokens,
+            cacheCreationTokens: agg.cacheCreationTokens,
+            costUsd: 0,
+            costEstimated: false,
+            coverage: 'events',
+        });
+    }
+    return breakdowns;
+}
+/**
+ * Session rows for the event fallback, keyed by id, from the live sessions
+ * store. Lazy-required because the CLI can read token usage before the stores
+ * are wired; a missing store only costs the model label.
+ */
+function readSessionsById() {
+    const map = new Map();
+    try {
+        const { getSessionsStore } = require('../../stores/getters');
+        const sessions = getSessionsStore().get('sessions', []);
+        if (Array.isArray(sessions)) {
+            for (const session of sessions) {
+                if (session && typeof session.id === 'string')
+                    map.set(session.id, session);
+            }
+        }
+    }
+    catch {
+        // Store not ready: model labels fall back to "Unknown model".
+    }
+    return map;
+}
+/**
+ * Read the recorded turns for every event-covered agent that still has no
+ * transcript storage, and shape them into breakdowns. Deliberately called from
+ * `getTokenUsageAggregate` with the QUERY (not from the memoized
+ * `loadBreakdowns`): the event read must follow the selected range while the
+ * transcript memo stays query-independent.
+ */
+function loadEventBreakdowns(query = {}) {
+    const db = (0, singleton_1.getStatsDB)();
+    if (!db.isReady())
+        return [];
+    const sessionsById = readSessionsById();
+    const rows = [];
+    for (const agentId of EVENT_COVERED_AGENTS) {
+        if ((0, agents_1.getSessionStorage)(agentId))
+            continue; // A transcript adapter landed: it owns this provider now.
+        let events;
+        try {
+            events = db.getQueryEvents('all', { agentType: agentId });
+        }
+        catch (error) {
+            void (0, sentry_1.captureException)(error, { operation: 'loadEventBreakdowns', agentId });
+            continue;
+        }
+        for (const event of events)
+            rows.push(event);
+    }
+    return buildEventBreakdowns(rows, sessionsById, query);
+}
+/**
  * Compute the token-usage aggregate for a query. The underlying collection is
  * served from the in-memory memo within {@link MEMO_TTL_MS}, and each agent's
  * storage serves unchanged transcripts from its own on-disk parse cache, so a
  * recompute costs only what changed since the last one.
  *
+ * Event-covered agents are merged in HERE, after the memo: their rows are range
+ * dependent, so folding them into `collectBreakdowns` would poison the cache
+ * with the window of whichever range asked first.
+ *
  * @param force - bypass the memo (e.g. an explicit refresh).
  */
 async function getTokenUsageAggregate(query = {}, force = false) {
     const { breakdowns, excluded } = await loadBreakdowns(force);
+    // Event rows are range-scoped, so they are read per call, never memoized
+    // with the query-independent transcript collection above.
+    const eventBreakdowns = loadEventBreakdowns(query);
+    const allBreakdowns = eventBreakdowns.length > 0 ? breakdowns.concat(eventBreakdowns) : breakdowns;
     // Read fresh on every call, outside the memo: stream samples land live.
-    const result = aggregate(breakdowns, query, excluded, Date.now(), loadStreamSpeed(query));
+    const result = aggregate(allBreakdowns, query, excluded, Date.now(), loadStreamSpeed(query));
     logger_1.logger.debug(`Computed token usage: ${result.totals.sessionCount} sessions, $${result.totals.costUsd.toFixed(2)}`, LOG_CONTEXT);
     return result;
 }
@@ -601,4 +794,7 @@ exports._internal = {
     buildSpeed,
     localDayKey,
     COVERAGE_BY_AGENT,
+    EVENT_COVERED_AGENTS,
+    buildEventBreakdowns,
+    loadEventBreakdowns,
 };

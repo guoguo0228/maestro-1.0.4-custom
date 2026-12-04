@@ -361,7 +361,7 @@ async function drainClaimed(groupChatId, active) {
             return roomUnavailable ? groupChatQueueModel_1.pauseQueue(failed, 'unavailable') : failed;
         });
         const detail = roomUnavailable ? '房间暂不可用，队列已暂停。' : '其余消息将继续。';
-        await active.postSystemMessage(groupChatId, '该条消息未发送：' + reason + '。' + detail).catch(() => {});
+        await active.postSystemMessage(groupChatId, '该条消息未发送：' + reason + '。' + detail, { messageId: sendingId }).catch(() => {});
         return true;
     }
     // A persistence failure after a successful spawn is not a failed send. Keep the

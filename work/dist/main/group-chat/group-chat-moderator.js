@@ -43,6 +43,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getModeratorSignal = getModeratorSignal;
+exports.getActiveModeratorBatchLogPath = getActiveModeratorBatchLogPath;
 exports.startModeratorBatch = startModeratorBatch;
 exports.finishModeratorBatch = finishModeratorBatch;
 exports.stopSessionCleanup = stopSessionCleanup;
@@ -65,6 +66,13 @@ const activeModeratorSessions = new Map();
 let lastBatchTimestamp = 0;
 function getModeratorSignal(groupChatId) {
     return activeModeratorSessions.get(groupChatId)?.lifetime.signal;
+}
+function getActiveModeratorBatchLogPath(groupChatId, batchId) {
+    const session = activeModeratorSessions.get(groupChatId);
+    if (session?.latestBatch === batchId && session.batches.has(batchId) && !session.lifetime.signal.aborted) {
+        return session.logPath;
+    }
+    return undefined;
 }
 function startModeratorBatch(groupChatId) {
     const session = activeModeratorSessions.get(groupChatId);
@@ -149,6 +157,7 @@ async function spawnModerator(chat, _processManager, _cwd = os.homedir()) {
     if (!activeModeratorSessions.has(chat.id)) {
         activeModeratorSessions.set(chat.id, {
             prefix: sessionIdPrefix,
+            logPath: chat.logPath,
             lifetime: new AbortController(),
             batches: new Set(),
         });

@@ -18,7 +18,8 @@
  * Key schema details:
  * - Session IDs are in session_meta payload.id (current) or thread_id (legacy)
  * - Text content is in response_item payload.content (current) or item.text (legacy)
- * - Token stats are in event_msg payload.info.total_token_usage (current) or usage (legacy)
+ * - Token stats are in event_msg payload.info.last_token_usage (per turn) or
+ *   total_token_usage (session cumulative, baseline-only); legacy uses usage
  * - Tool use is response_item payload.type "function_call"/"custom_tool_call" (current) or item.type "command_execution" (legacy)
  *
  * @see https://github.com/openai/codex
@@ -280,6 +281,17 @@ class CodexOutputParser {
         this.model = config.model || 'gpt-5.2-codex-max';
         // Priority: 1) explicit model_context_window in config, 2) lookup by model name
         this.contextWindow = config.contextWindow || getModelContextWindow(this.model);
+        /**
+         * Codex's `token_count` carries both a per-call `last_token_usage` and a
+         * running-session `total_token_usage`. The parser used to read only the
+         * total; every `codex exec resume` is a fresh process, so the first event
+         * of each group-chat turn re-counted the whole session and produced an
+         * O(N^2) total. Remember the last total and its fingerprint here so the
+         * parser can use `last_token_usage`, suppress duplicate re-pushes, and
+         * only take a total delta when `last_token_usage` is absent.
+         */
+        this.previousTotalTokenUsage = null;
+        this.lastTotalTokenUsageFingerprint = null;
     }
     /**
      * Parse a single JSON line from Codex output.
@@ -288,7 +300,7 @@ class CodexOutputParser {
      * Current format (v0.111.0+):
      * - { type: 'session_meta', payload: { id, cwd, cli_version } }
      * - { type: 'event_msg', payload: { type: 'agent_message', message, phase } }
-     * - { type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage } } }
+     * - { type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage, total_token_usage } } }
      * - { type: 'response_item', payload: { type: 'message', role, content } }
      * - { type: 'response_item', payload: { type: 'function_call', name, arguments, call_id } }
      * - { type: 'response_item', payload: { type: 'function_call_output', call_id, output } }
@@ -396,7 +408,12 @@ class CodexOutputParser {
             };
             const usage = this.extractUsageFromRaw(msg);
             if (usage) {
-                event.usage = usage;
+                event.usage = {
+                    ...usage,
+                    cacheReadIsSubsetOfInput: true,
+                    statsEligible: true,
+                    statsMode: 'turn',
+                };
             }
             return event;
         }
@@ -437,6 +454,39 @@ class CodexOutputParser {
             raw: msg,
         };
     }
+    /** Stable identity for one codex usage sample. */
+    tokenUsageFingerprint(usage) {
+        return [
+            usage.input_tokens || 0,
+            usage.output_tokens || 0,
+            usage.cached_input_tokens || 0,
+            usage.reasoning_output_tokens || 0,
+        ].join(':');
+    }
+    /**
+     * Map a codex token sample onto the common usage shape.
+     *
+     * `cached_input_tokens` is a SUBSET of `input_tokens` for Codex; the flag is
+     * carried so aggregate/ledger code never adds it a second time.
+     */
+    codexUsageFields(usage, options = {}) {
+        const inputTokens = usage.input_tokens || 0;
+        const outputTokens = usage.output_tokens || 0;
+        const cachedInputTokens = usage.cached_input_tokens || 0;
+        const reasoningOutputTokens = usage.reasoning_output_tokens || 0;
+        return {
+            inputTokens,
+            outputTokens: outputTokens + reasoningOutputTokens,
+            cacheReadTokens: cachedInputTokens,
+            cacheCreationTokens: 0,
+            contextWindow: this.contextWindow,
+            contextWindowReported: this.contextWindowReported,
+            reasoningTokens: reasoningOutputTokens,
+            cacheReadIsSubsetOfInput: true,
+            statsEligible: options.statsEligible !== false,
+            statsMode: options.statsMode,
+        };
+    }
     /**
      * Transform an event_msg payload (current format)
      * Types: agent_message, task_started, token_count, user_message
@@ -463,13 +513,11 @@ class CodexOutputParser {
             };
         }
         // token_count: usage statistics
-        if (payload.type === 'token_count' && payload.info?.total_token_usage) {
-            const tokenUsage = payload.info.total_token_usage;
-            const inputTokens = tokenUsage.input_tokens || 0;
-            const outputTokens = tokenUsage.output_tokens || 0;
-            const cachedInputTokens = tokenUsage.cached_input_tokens || 0;
-            const reasoningOutputTokens = tokenUsage.reasoning_output_tokens || 0;
-            const totalOutputTokens = outputTokens + reasoningOutputTokens;
+        if (payload.type === 'token_count' &&
+            (payload.info?.total_token_usage || payload.info?.last_token_usage)) {
+            const info = payload.info;
+            const total = info.total_token_usage;
+            const last = info.last_token_usage;
             // Cache the window the same way `turn_context` does. Without this the
             // denominator flaps inside a single turn whenever Codex carries
             // `model_context_window` in `token_count` but not in an earlier
@@ -478,26 +526,65 @@ class CodexOutputParser {
             // `extractUsageFromRaw` to the constructor's config or lookup-table seed
             // with the flag clear (rank 3, the stored override wins). The value-level
             // flap predates the flag, but the flag makes it cross a precedence tier.
-            if (payload.info.model_context_window) {
-                this.contextWindow = payload.info.model_context_window;
+            if (info.model_context_window) {
+                this.contextWindow = info.model_context_window;
                 this.contextWindowReported = true;
             }
+            let duplicate = false;
+            if (total) {
+                const fingerprint = this.tokenUsageFingerprint(total);
+                duplicate = fingerprint === this.lastTotalTokenUsageFingerprint;
+                this.lastTotalTokenUsageFingerprint = fingerprint;
+            }
+            let sample;
+            let statsEligible = false;
+            let statsMode = 'context';
+            if (last) {
+                // Per-call/per-step numbers are already incremental. This is the
+                // authoritative stats source; do NOT diff them.
+                sample = last;
+                statsEligible = !duplicate;
+                statsMode = 'step';
+            }
+            else if (total) {
+                const previous = this.previousTotalTokenUsage;
+                if (previous) {
+                    const delta = {
+                        input_tokens: (total.input_tokens || 0) - (previous.input_tokens || 0),
+                        output_tokens: (total.output_tokens || 0) - (previous.output_tokens || 0),
+                        cached_input_tokens: (total.cached_input_tokens || 0) - (previous.cached_input_tokens || 0),
+                        reasoning_output_tokens: (total.reasoning_output_tokens || 0) - (previous.reasoning_output_tokens || 0),
+                    };
+                    if (delta.input_tokens >= 0 &&
+                        delta.output_tokens >= 0 &&
+                        delta.cached_input_tokens >= 0 &&
+                        delta.reasoning_output_tokens >= 0) {
+                        sample = delta;
+                        statsEligible = !duplicate;
+                        statsMode = 'step';
+                    }
+                    else {
+                        // Counter reset/resume: keep the event for context, but never
+                        // turn the new cumulative baseline into a "turn" row.
+                        sample = total;
+                        statsMode = 'context';
+                    }
+                }
+                else {
+                    // First total in this process is a baseline: a resumed group-chat
+                    // turn starts with the whole prior session's cumulative total.
+                    sample = total;
+                    statsMode = 'context';
+                }
+            }
+            else {
+                return { type: 'system', raw: msg };
+            }
+            if (total)
+                this.previousTotalTokenUsage = total;
             return {
                 type: 'usage',
-                usage: {
-                    inputTokens,
-                    outputTokens: totalOutputTokens,
-                    cacheReadTokens: cachedInputTokens,
-                    cacheCreationTokens: 0,
-                    contextWindow: payload.info.model_context_window || this.contextWindow,
-                    // Authoritative when this payload carried the window itself, or when an
-                    // earlier turn_context reported the cached one. A config / static-table
-                    // seed leaves the flag off (see `contextWindowReported`).
-                    contextWindowReported: payload.info.model_context_window
-                        ? true
-                        : this.contextWindowReported,
-                    reasoningTokens: reasoningOutputTokens,
-                },
+                usage: this.codexUsageFields(sample, { statsEligible, statsMode }),
                 raw: msg,
             };
         }

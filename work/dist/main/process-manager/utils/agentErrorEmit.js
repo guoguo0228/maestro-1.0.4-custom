@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.emitAgentErrorAfterOutput = emitAgentErrorAfterOutput;
+const stderrSummary_1 = require("./stderrSummary");
 /**
  * Emit `agent-error` after every byte of output that preceded it.
  *
@@ -19,5 +20,5 @@ function emitAgentErrorAfterOutput(emitter, bufferManager, sessionId, managedPro
     }
     bufferManager.flushDataBuffer(sessionId, managedProcess);
     managedProcess.errorEmitted = true;
-    emitter.emit('agent-error', sessionId, agentError);
+    emitter.emit('agent-error', sessionId, (0, stderrSummary_1.sanitizeAgentErrorPayload)(agentError));
 }

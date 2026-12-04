@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.DeepSeekHarnessOutputParser = void 0;
 const toolOutput_1 = require("../../shared/toolOutput");
 const error_patterns_1 = require("./error-patterns");
+const stderrSummary_1 = require("../process-manager/utils/stderrSummary");
 function record(value) {
     return value !== null && typeof value === 'object' ? value : {};
 }
@@ -104,6 +105,12 @@ class DeepSeekHarnessOutputParser {
                         cacheReadTokens: count(usage.cacheReadTokens),
                         cacheCreationTokens: count(usage.cacheWriteTokens),
                         reasoningTokens: count(usage.reasoningTokens),
+                        // DSH's own TokenUsage contract defines totalTokens as
+                        // input + output + cacheRead + cacheWrite; cache is an
+                        // additional bucket, NOT a subset of input.
+                        cacheReadIsSubsetOfInput: false,
+                        statsEligible: true,
+                        statsMode: 'step',
                     },
                 };
             }
@@ -126,16 +133,17 @@ class DeepSeekHarnessOutputParser {
     classify(message, sessionId) {
         const policyRefusal = /this content was flagged for possible cybersecurity risk/i.test(message);
         const match = (0, error_patterns_1.matchErrorPattern)((0, error_patterns_1.getErrorPatterns)(this.agentId), message);
-        return {
+        const safeRawMessage = (0, stderrSummary_1.sanitizeDiagnosticText)(message, { neutralizeDirectives: false });
+        return (0, stderrSummary_1.sanitizeAgentErrorPayload)({
             type: policyRefusal ? 'unknown' : (match?.type ?? 'unknown'),
             message: policyRefusal
-                ? '模型服务因网络安全策略拒绝了本轮请求。原始提示：' + message
-                : (match?.message ?? message),
+                ? '模型服务因网络安全策略拒绝了本轮请求。原始提示：' + safeRawMessage
+                : (match?.message ?? safeRawMessage),
             recoverable: !policyRefusal,
             agentId: this.agentId,
             sessionId,
             timestamp: Date.now(),
-        };
+        });
     }
     detectErrorFromParsed(raw) {
         const event = record(raw), error = failure(event);
@@ -149,16 +157,45 @@ class DeepSeekHarnessOutputParser {
             return null;
         }
     }
-    detectErrorFromExit(exitCode, stderr, stdout) {
-        if (exitCode === 0)
+    detectErrorFromExit(exitCode, stderr, stdout, signal) {
+        if (exitCode === 0 && !signal)
             return null;
         for (const line of stdout.trim().split('\n').reverse()) {
             const error = this.detectErrorFromLine(line);
-            if (error)
+            if (error) {
+                if (signal && !error.signal) {
+                    error.signal = signal;
+                }
                 return error;
+            }
         }
-        const diagnostic = stderr.split(/\r?\n/).find((line) => line.startsWith('dsh: '));
-        return this.classify(diagnostic?.slice(5, 500) || 'DeepSeek Harness 已退出，退出码为 ' + exitCode + '。');
+        const rawStderr = typeof stderr === 'string' ? stderr : '';
+        const isClippedStderr = (0, stderrSummary_1.isHeadClippedDiagnostic)(rawStderr);
+        const diagnostic = isClippedStderr
+            ? undefined
+            : rawStderr.split(/\r?\n/).find((line) => line.startsWith('dsh: '));
+        const stderrDiagnostic = diagnostic
+            ? (0, stderrSummary_1.sanitizeDiagnosticText)(diagnostic.slice(5, 500), { neutralizeDirectives: false }).trim()
+            : ((0, stderrSummary_1.buildStderrSummary)(rawStderr, { neutralizeDirectives: false }) || '');
+        if (stderrDiagnostic) {
+            const classified = this.classify(stderrDiagnostic);
+            if (signal) {
+                classified.signal = signal;
+            }
+            return classified;
+        }
+        const exitPhrase = signal
+            ? (exitCode !== null && exitCode !== undefined
+                ? `DeepSeek Harness 进程异常终止（退出码 ${exitCode}，信号 ${signal}）。`
+                : `DeepSeek Harness 进程被信号 ${signal} 终止。`)
+            : (exitCode === null || exitCode === undefined
+                ? 'DeepSeek Harness 进程异常终止。'
+                : 'DeepSeek Harness 已退出，退出码为 ' + exitCode + '。');
+        const classified = this.classify(exitPhrase);
+        if (signal) {
+            classified.signal = signal;
+        }
+        return classified;
     }
 }
 exports.DeepSeekHarnessOutputParser = DeepSeekHarnessOutputParser;

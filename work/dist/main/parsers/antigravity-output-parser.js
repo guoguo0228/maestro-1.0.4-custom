@@ -24,6 +24,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AntigravityOutputParser = void 0;
 const error_patterns_1 = require("./error-patterns");
+const stderrSummary_1 = require("../process-manager/utils/stderrSummary");
 const toolOutput_1 = require("../../shared/toolOutput");
 const STREAM_EVENTS = ['init', 'step_update', 'result'];
 /**
@@ -126,7 +127,7 @@ class AntigravityOutputParser {
             return null;
         }
         const sessionId = step.conversation_id;
-        const usage = this.normalizeUsage(step.usage);
+        const usage = this.normalizeUsage(step.usage, { statsEligible: false, statsMode: 'context' });
         // Tool steps: surface the tool name and its lifecycle state so the UI can
         // render an in-progress / settled tool card.
         if (step.step_type === 'tool' || step.tool_name || step.tool_info) {
@@ -199,7 +200,7 @@ class AntigravityOutputParser {
                 type: 'error',
                 sessionId: result?.conversation_id,
                 text: errorText,
-                usage: this.normalizeUsage(result?.usage),
+                usage: this.normalizeUsage(result?.usage, { statsEligible: false, statsMode: 'context' }),
                 raw,
             };
         }
@@ -207,20 +208,69 @@ class AntigravityOutputParser {
             type: 'result',
             sessionId: result?.conversation_id,
             text: result?.response ?? '',
-            usage: this.normalizeUsage(result?.usage),
+            usage: this.normalizeUsage(result?.usage, { statsEligible: true, statsMode: 'turn' }),
             raw,
         };
     }
-    /** Map Antigravity's snake_case token metrics onto Maestro's usage shape. */
-    normalizeUsage(usage) {
+    /**
+     * Map Antigravity's snake_case token metrics onto Maestro's usage shape.
+     *
+     * `step_update.usage` is a per-step progress sample and must not enter the
+     * turn ledger; only the terminal `result.usage` is the turn total. The two
+     * were previously summed together, which is why a multi-tool turn could
+     * report roughly twice its real tokens.
+     *
+     * Gemini's `prompt_token_count` includes cached content in most revisions,
+     * but some CLI builds emit fresh input plus a separate cache count. When
+     * `total_tokens` is present, use it to choose the representation, then store
+     * input as INCLUSIVE of cache so every query_events row has one meaning.
+     */
+    normalizeUsage(usage, options = {}) {
         if (!usage) {
             return undefined;
         }
+        const rawInput = usage.input_tokens || 0;
+        const rawOutput = usage.output_tokens || 0;
+        const cacheRead = usage.cache_read_tokens || 0;
+        const thinking = usage.thinking_tokens || 0;
+        const total = typeof usage.total_tokens === 'number' ? usage.total_tokens : undefined;
+        // Four possible provider representations:
+        //   inputIncludesCache  x  thinkingIncludedInOutput
+        // Pick the combination whose reconstructed total is closest to the
+        // provider's own total_tokens. Tie order is the Gemini default:
+        // input includes cache, thinking is separate from output.
+        const combos = [
+            { inputIncludesCache: true, thinkingIncludedInOutput: false },
+            { inputIncludesCache: true, thinkingIncludedInOutput: true },
+            { inputIncludesCache: false, thinkingIncludedInOutput: false },
+            { inputIncludesCache: false, thinkingIncludedInOutput: true },
+        ];
+        let chosen = combos[0];
+        let outputTokens = rawOutput + thinking;
+        if (total !== undefined && total > 0) {
+            let bestError = Infinity;
+            for (const combo of combos) {
+                const inputContribution = combo.inputIncludesCache ? rawInput : rawInput + cacheRead;
+                const outputContribution = combo.thinkingIncludedInOutput ? rawOutput : rawOutput + thinking;
+                const error = Math.abs(total - (inputContribution + outputContribution));
+                if (error < bestError) {
+                    bestError = error;
+                    chosen = combo;
+                }
+            }
+            outputTokens = chosen.thinkingIncludedInOutput ? rawOutput : rawOutput + thinking;
+        }
         return {
-            inputTokens: usage.input_tokens || 0,
-            outputTokens: usage.output_tokens || 0,
-            cacheReadTokens: usage.cache_read_tokens || 0,
-            reasoningTokens: usage.thinking_tokens || 0,
+            // Canonical storage: input always includes cache. If the provider sent
+            // fresh input, fold the cache back in so consumers only need one rule.
+            inputTokens: chosen.inputIncludesCache ? rawInput : rawInput + cacheRead,
+            outputTokens,
+            cacheReadTokens: cacheRead,
+            cacheCreationTokens: 0,
+            reasoningTokens: thinking,
+            cacheReadIsSubsetOfInput: true,
+            statsEligible: options.statsEligible !== false,
+            statsMode: options.statsMode,
             // No contextWindow is reported; leaving it unset lets the configured
             // window (agentConstants / configOptions) drive the context meter.
         };
@@ -268,6 +318,7 @@ class AntigravityOutputParser {
             const error = this.detectErrorFromParsed(JSON.parse(line));
             if (error) {
                 error.raw = { ...error.raw, errorLine: line };
+                return (0, stderrSummary_1.sanitizeAgentErrorPayload)(error);
             }
             return error;
         }
@@ -285,9 +336,11 @@ class AntigravityOutputParser {
             return null;
         }
         const match = (0, error_patterns_1.matchErrorPattern)((0, error_patterns_1.getErrorPatterns)(this.agentId), errorText);
-        return {
+        const safeMessage = (0, stderrSummary_1.sanitizeDiagnosticText)(match?.message ?? errorText, { neutralizeDirectives: false });
+        const safeParsedJson = (0, stderrSummary_1.projectSafeParsedJson)(parsed);
+        return (0, stderrSummary_1.sanitizeAgentErrorPayload)({
             type: match?.type ?? 'unknown',
-            message: match?.message ?? errorText,
+            message: safeMessage,
             recoverable: match?.recoverable ?? true,
             agentId: this.agentId,
             timestamp: Date.now(),
@@ -297,36 +350,44 @@ class AntigravityOutputParser {
             // The ExitHandler flush overwrites this with the Maestro session id, but
             // mid-stream callers see the provider's id.
             sessionId: parsed.result?.conversation_id,
-            parsedJson: parsed,
-        };
+            ...(safeParsedJson ? { parsedJson: safeParsedJson } : {}),
+        });
     }
-    detectErrorFromExit(exitCode, stderr, stdout) {
-        if (exitCode === 0) {
+    detectErrorFromExit(exitCode, stderr, stdout, signal) {
+        if (exitCode === 0 && !signal) {
             return null;
         }
         const combined = `${stderr}\n${stdout}`;
         const match = (0, error_patterns_1.matchErrorPattern)((0, error_patterns_1.getErrorPatterns)(this.agentId), combined);
         if (match) {
-            return {
+            return (0, stderrSummary_1.sanitizeAgentErrorPayload)({
                 type: match.type,
                 message: match.message,
                 recoverable: match.recoverable,
                 agentId: this.agentId,
+                signal: signal || null,
                 timestamp: Date.now(),
-                raw: { exitCode, stderr, stdout },
-            };
+                raw: { exitCode, signal: signal || null, stderr, stdout },
+            });
         }
-        const stderrPreview = stderr?.trim()
-            ? `: ${stderr.trim().split('\n')[0].substring(0, 200)}`
-            : '';
-        return {
+        const safeSummary = (0, stderrSummary_1.buildStderrSummary)(stderr);
+        const stderrPreview = safeSummary ? `: ${safeSummary}` : '';
+        const statusPhrase = signal
+            ? (exitCode !== null && exitCode !== undefined
+                ? `exited with code ${exitCode} (signal ${signal})`
+                : `terminated by signal ${signal}`)
+            : (exitCode === null || exitCode === undefined
+                ? 'terminated unexpectedly'
+                : `exited with code ${exitCode}`);
+        return (0, stderrSummary_1.sanitizeAgentErrorPayload)({
             type: 'agent_crashed',
-            message: `Antigravity CLI exited with code ${exitCode}${stderrPreview}`,
+            message: `Antigravity CLI ${statusPhrase}${stderrPreview}`,
             recoverable: true,
             agentId: this.agentId,
+            signal: signal || null,
             timestamp: Date.now(),
-            raw: { exitCode, stderr, stdout },
-        };
+            raw: { exitCode, signal: signal || null, stderr, stdout },
+        });
     }
 }
 exports.AntigravityOutputParser = AntigravityOutputParser;

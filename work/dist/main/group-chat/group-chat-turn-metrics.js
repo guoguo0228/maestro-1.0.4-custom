@@ -30,6 +30,7 @@ exports.GROUP_CHAT_MODERATOR_NAME = void 0;
 exports.resolveGroupChatTurnKey = resolveGroupChatTurnKey;
 exports.beginGroupChatTurn = beginGroupChatTurn;
 exports.recordGroupChatTurnUsage = recordGroupChatTurnUsage;
+exports.takeGroupChatTurn = takeGroupChatTurn;
 exports.finishGroupChatTurn = finishGroupChatTurn;
 exports.getGroupChatTurnCount = getGroupChatTurnCount;
 exports.resetGroupChatTurnMetricsForTests = resetGroupChatTurnMetricsForTests;
@@ -76,7 +77,7 @@ function resolveGroupChatTurnKey(sessionId) {
  * turn shape (moderator, participant, synthesis, recovery) is covered without
  * each site remembering to opt in.
  */
-function beginGroupChatTurn(sessionId) {
+function beginGroupChatTurn(sessionId, options = {}) {
     const key = resolveGroupChatTurnKey(sessionId);
     if (!key)
         return;
@@ -95,7 +96,12 @@ function beginGroupChatTurn(sessionId) {
             inFlight.delete(oldest.value);
         }
     }
-    inFlight.set(mapKey, { sessionId, span: (0, sleep_tracker_1.beginSleepAwareSpan)() });
+    inFlight.set(mapKey, {
+        sessionId,
+        agentType: typeof options.agentType === 'string' ? options.agentType : undefined,
+        span: (0, sleep_tracker_1.beginSleepAwareSpan)(),
+        startedAt: Date.now(),
+    });
 }
 /**
  * Fold one usage event into the turn's running total.
@@ -113,10 +119,20 @@ function recordGroupChatTurnUsage(sessionId, usage) {
         return;
     (0, turnUsageLedger_1.recordTurnUsage)(sessionId, usage);
 }
-function tokensOf(usage) {
-    // Cache reads count: they are real tokens the provider processed and priced,
-    // just cheaply. Matches `totalTokens` in statsGroupRollup.
-    return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheCreationTokens;
+function tokensOf(usage, agentType) {
+    // Cache reads are real billed tokens, but for Codex/Antigravity they are
+    // already inside inputTokens. Subtract them first so the four-bucket total
+    // counts each token exactly once. An explicit parser flag wins over the
+    // agent-name fallback (Antigravity can report the two representations
+    // depending on CLI version; normalizeUsage stores inclusive input + flag).
+    const cacheReadTokens = usage.cacheReadTokens || 0;
+    const cacheReadIsSubset = usage.cacheReadIsSubsetOfInput === true ||
+        (usage.cacheReadIsSubsetOfInput === undefined &&
+            (agentType === 'codex' || agentType === 'antigravity'));
+    const inputTokens = cacheReadIsSubset
+        ? Math.max(0, usage.inputTokens - cacheReadTokens)
+        : usage.inputTokens;
+    return inputTokens + usage.outputTokens + cacheReadTokens + (usage.cacheCreationTokens || 0);
 }
 /**
  * Close out a participant's turn and report what it cost.
@@ -126,22 +142,41 @@ function tokensOf(usage) {
  * Returns an empty object when there is no turn in flight, so a caller can
  * spread it unconditionally.
  */
-function finishGroupChatTurn(groupChatId, participantName) {
+function takeGroupChatTurn(groupChatId, participantName) {
     const mapKey = turnKey(groupChatId, participantName);
     const turn = inFlight.get(mapKey);
     if (!turn)
-        return {};
+        return { metrics: {}, usage: null, startTime: null };
     inFlight.delete(mapKey);
-    const metrics = { elapsedTimeMs: (0, sleep_tracker_1.sleepAwareElapsedMs)(turn.span) };
+    const elapsedTimeMs = (0, sleep_tracker_1.sleepAwareElapsedMs)(turn.span);
+    const metrics = { elapsedTimeMs };
     const usage = (0, turnUsageLedger_1.drainTurnUsage)(turn.sessionId);
     if (usage) {
-        const tokens = tokensOf(usage);
-        if (tokens > 0)
+        const tokens = tokensOf(usage, turn.agentType);
+        if (tokens > 0) {
             metrics.tokenCount = tokens;
+            // Marks this history entry as a post-fix per-turn total. The v1
+            // entries lack it and are the only ones the backfill may diff (Codex)
+            // or treat as unreconstructable (Antigravity).
+            metrics.tokenCountMode = 'per-turn';
+        }
         if (usage.costUsd > 0)
             metrics.cost = usage.costUsd;
     }
-    return metrics;
+    return {
+        metrics,
+        usage,
+        startTime: typeof turn.startedAt === 'number' && Number.isFinite(turn.startedAt)
+            ? turn.startedAt
+            : Math.max(0, Date.now() - elapsedTimeMs),
+    };
+}
+/**
+ * Close a turn and return the exact payload a stats row needs, while keeping
+ * {@link finishGroupChatTurn}'s public shape intact for history.jsonl callers.
+ */
+function finishGroupChatTurn(groupChatId, participantName) {
+    return takeGroupChatTurn(groupChatId, participantName).metrics;
 }
 /** Number of turns being measured. Test/diagnostic helper. */
 function getGroupChatTurnCount() {

@@ -6,6 +6,7 @@ const terminalFilter_1 = require("../../utils/terminalFilter");
 const logger_1 = require("../../utils/logger");
 const error_patterns_1 = require("../../parsers/error-patterns");
 const bufferUtils_1 = require("../utils/bufferUtils");
+const stderrSummary_1 = require("../utils/stderrSummary");
 /**
  * Matches Codex Rust tracing log lines emitted to stderr.
  * Format: "TIMESTAMP LEVEL module::path: message"
@@ -31,19 +32,28 @@ class StderrHandler {
         const { outputParser, toolType } = managedProcess;
         logger_1.logger.debug('[ProcessManager] stderr event fired', 'ProcessManager', {
             sessionId,
-            dataPreview: stderrData.substring(0, 100),
+            dataLength: stderrData.length,
+            byteLength: Buffer.byteLength(stderrData, 'utf8'),
+            lineCount: stderrData ? stderrData.split(/\r?\n/).length : 0,
         });
-        // Accumulate stderr for error detection at exit (with size limit)
-        managedProcess.stderrBuffer = (0, bufferUtils_1.appendToBuffer)(managedProcess.stderrBuffer || '', stderrData);
+        // Accumulate stderr for error detection at exit (with UTF-8 byte tail limit and provenance tracking)
+        const nextStderr = (0, bufferUtils_1.appendToBufferWithState)(managedProcess.stderrBuffer || '', stderrData, undefined, {
+            truncated: Boolean(managedProcess.stderrTruncated),
+            clean: managedProcess.stderrTruncated ? Boolean(managedProcess.stderrTruncatedClean) : true,
+        });
+        managedProcess.stderrBuffer = nextStderr.buffer;
+        managedProcess.stderrTruncated = nextStderr.truncated;
+        managedProcess.stderrTruncatedClean = nextStderr.clean;
         // Check for errors in stderr using the parser (if available).
         // `!interrupted` matches StdoutHandler: a turn the user stopped must not
         // surface as a crash, and several agents write a farewell to stderr on
         // their way out.
         if (outputParser && !managedProcess.errorEmitted && !managedProcess.interrupted) {
-            const agentError = outputParser.detectErrorFromLine(stderrData);
-            if (agentError) {
+            const rawError = outputParser.detectErrorFromLine(stderrData);
+            if (rawError) {
+                rawError.sessionId = sessionId;
+                const agentError = (0, stderrSummary_1.sanitizeAgentErrorPayload)(rawError);
                 managedProcess.errorEmitted = true;
-                agentError.sessionId = sessionId;
                 logger_1.logger.debug('[ProcessManager] Error detected from stderr', 'ProcessManager', {
                     sessionId,
                     errorType: agentError.type,
@@ -59,7 +69,7 @@ class StderrHandler {
             const sshError = (0, error_patterns_1.matchSshErrorPattern)(stderrData);
             if (sshError) {
                 managedProcess.errorEmitted = true;
-                const agentError = {
+                const agentError = (0, stderrSummary_1.sanitizeAgentErrorPayload)({
                     type: sshError.type,
                     message: sshError.message,
                     recoverable: sshError.recoverable,
@@ -70,11 +80,11 @@ class StderrHandler {
                     raw: {
                         stderr: stderrData,
                     },
-                };
+                });
                 logger_1.logger.debug('[ProcessManager] SSH error detected from stderr', 'ProcessManager', {
                     sessionId,
-                    errorType: sshError.type,
-                    errorMessage: sshError.message,
+                    errorType: agentError.type,
+                    errorMessage: agentError.message,
                 });
                 this.emitter.emit('agent-error', sessionId, agentError);
             }
@@ -91,7 +101,8 @@ class StderrHandler {
             if (isKnownSshInfo) {
                 logger_1.logger.debug('[ProcessManager] Suppressing known SSH info message', 'ProcessManager', {
                     sessionId,
-                    message: cleanedStderr.substring(0, 100),
+                    dataLength: cleanedStderr.length,
+                    lineCount: cleanedStderr.split(/\r?\n/).length,
                 });
                 return;
             }
@@ -106,7 +117,9 @@ class StderrHandler {
                 logger_1.logger.info('[ProcessManager] Suppressing stderr for JSONL agent', 'ProcessManager', {
                     sessionId,
                     toolType,
-                    stderrPreview: cleanedStderr.substring(0, 100),
+                    dataLength: cleanedStderr.length,
+                    byteLength: Buffer.byteLength(cleanedStderr, 'utf8'),
+                    lineCount: cleanedStderr.split(/\r?\n/).length,
                 });
                 return;
             }
@@ -137,7 +150,6 @@ class StderrHandler {
                     logger_1.logger.debug('[ProcessManager] Codex tracing lines filtered from stderr', 'ProcessManager', {
                         sessionId,
                         count: tracingLines.length,
-                        preview: tracingLines[0].substring(0, 120),
                     });
                 }
                 const remainingContent = contentLines.join('\n').trim();
@@ -148,7 +160,7 @@ class StderrHandler {
                         logger_1.logger.debug('[ProcessManager] Suppressing Codex stderr in stream-json mode', 'ProcessManager', {
                             sessionId,
                             contentLength: remainingContent.length,
-                            preview: remainingContent.substring(0, 120),
+                            lineCount: remainingContent.split(/\r?\n/).length,
                         });
                     }
                     else {

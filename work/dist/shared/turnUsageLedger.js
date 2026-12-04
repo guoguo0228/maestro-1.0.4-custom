@@ -52,6 +52,11 @@ const ledger = new Map();
  * turns on the same agent will merge.
  */
 function recordTurnUsage(rawSessionId, usage) {
+    // Context-only samples (Antigravity step progress, Codex cumulative
+    // baselines/duplicates, turn.completed after step usage) still feed the live
+    // context meter, but they must never reach the per-turn stats ledger.
+    if (usage?.statsEligible === false)
+        return;
     const existing = ledger.get(rawSessionId);
     if (existing) {
         existing.inputTokens += usage.inputTokens || 0;

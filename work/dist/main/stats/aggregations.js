@@ -231,6 +231,7 @@ function queryActivityCube(db, startTime) {
  */
 const PER_AGENT_SQL = `
   SELECT session_id,
+         agent_type,
          ${LOCAL_DAY} AS date,
          source,
          COUNT(*) AS count,
@@ -251,7 +252,7 @@ const PER_AGENT_SQL = `
          ) AS priced_queries
   FROM query_events
   WHERE start_time >= ?
-  GROUP BY 1, 2, 3
+  GROUP BY 1, 2, 3, 4
 `;
 function queryPerAgent(db, startTime) {
     const perfStart = utils_1.perfMetrics.start();
@@ -275,6 +276,7 @@ function queryPerAgent(db, startTime) {
             split.user += row.count;
         bySessionLastQuery[id] = Math.max(bySessionLastQuery[id] ?? 0, row.last_query);
         const total = tokens.get(id) ?? {
+            agentType: row.agent_type,
             inputTokens: 0,
             outputTokens: 0,
             cacheReadTokens: 0,

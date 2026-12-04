@@ -469,16 +469,18 @@ class ChildProcessSpawner {
                 this.stderrHandler.handleData(sessionId, stderrData);
             });
         }
-        childProcess.on('close', (code) => {
+        childProcess.on('close', (code, signal) => {
+            const exitCode = code !== null ? code : (signal ? null : 0);
             if (isSuperseded()) {
                 logger_1.logger.warn('[ProcessManager] Ignoring exit from superseded process', 'ProcessManager', {
                     sessionId,
                     pid: childProcess.pid,
-                    exitCode: code,
+                    exitCode,
+                    signal: signal || null,
                 });
                 return;
             }
-            void this.exitHandler.handleExit(sessionId, code || 0, managedProcess).catch((err) => {
+            void this.exitHandler.handleExit(sessionId, exitCode, managedProcess, signal).catch((err) => {
                 void (0, sentry_1.captureException)(err);
                 logger_1.logger.error('[ProcessManager] handleExit threw', 'ProcessManager', {
                     sessionId,
@@ -486,7 +488,7 @@ class ChildProcessSpawner {
                 });
                 if (this.processes.get(sessionId) === managedProcess) {
                     this.processes.delete(sessionId);
-                    this.emitter.emit('exit', sessionId, code || 0);
+                    this.emitter.emit('exit', sessionId, exitCode, signal);
                 }
             });
         });
@@ -581,12 +583,16 @@ class ChildProcessSpawner {
         let spawnedArgs = finalArgs;
         let stoppedReason = null;
 
+        const isUserStopReason = (reason) => !reason || reason === 'cancelled' || reason === 'stopped';
         const stopOwnedFn = (targetChild, reason) => {
             const victim = targetChild || spawnedChild;
             stoppedReason = reason || stoppedReason || 'stopped';
+            const userStop = isUserStopReason(stoppedReason);
             const proc = this.processes.get(sessionId);
             if (proc && (!victim || proc.childProcess === victim)) {
-                proc.interrupted = true;
+                if (userStop) {
+                    proc.interrupted = true;
+                }
                 proc.stopReason = stoppedReason;
             }
             return stopOwned(victim, stoppedReason, { sessionId });
@@ -630,7 +636,9 @@ class ChildProcessSpawner {
                 { ...ctx, finalArgs: spawnedArgs },
                 returnedChild,
                 command,
-                stoppedReason ? { interrupted: true, stopReason: stoppedReason } : {},
+                stoppedReason
+                    ? { ...(isUserStopReason(stoppedReason) ? { interrupted: true } : {}), stopReason: stoppedReason }
+                    : {},
             );
         }
         catch (error) {
@@ -647,10 +655,14 @@ class ChildProcessSpawner {
     }
 
     stopOwned(child, reason, context = {}) {
+        const resolvedReason = reason || 'stopped';
+        const userStop = !reason || resolvedReason === 'cancelled' || resolvedReason === 'stopped';
         if (child && typeof child === 'object') {
             for (const [sid, proc] of this.processes.entries()) {
                 if (proc?.childProcess === child) {
-                    proc.interrupted = true;
+                    if (userStop) {
+                        proc.interrupted = true;
+                    }
                     proc.stopReason = reason || proc.stopReason || 'stopped';
                     return stopOwned(child, reason, { sessionId: sid, ...context });
                 }

@@ -5,6 +5,8 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createQuitHandler = createQuitHandler;
+exports.wasModeratorInterruptedOnQuit = wasModeratorInterruptedOnQuit;
+exports.recordModeratorInterruptions = recordModeratorInterruptions;
 const electron_1 = require("electron");
 const logger_1 = require("../utils/logger");
 const window_state_persistence_1 = require("../window-state-persistence");
@@ -16,6 +18,60 @@ const sentry_1 = require("../utils/sentry");
 const platformDetection_1 = require("../../shared/platformDetection");
 const starred_transcript_mirror_1 = require("../storage/starred-transcript-mirror");
 const stores_1 = require("../stores");
+const interruptedModerators = new Set();
+
+function wasModeratorInterruptedOnQuit(sessionId) {
+    return interruptedModerators.has(sessionId);
+}
+
+// Record only processes that shutdown is about to stop. An initialized room
+// can be idle, and a superseded batch no longer owns a reply in the room.
+function recordModeratorInterruptions(processManager) {
+    const { REGEX_MODERATOR_SESSION_TIMESTAMP } = require('../constants');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    let formatLogLine;
+    try {
+        ({ formatLogLine } = require('../group-chat/group-chat-log'));
+    }
+    catch {
+        formatLogLine = undefined;
+    }
+    for (const proc of processManager?.getAll?.() ?? []) {
+        const match = REGEX_MODERATOR_SESSION_TIMESTAMP.exec(proc.sessionId);
+        if (!match || proc.interrupted || proc.resultEmitted || proc.errorEmitted ||
+            wasModeratorInterruptedOnQuit(proc.sessionId)) {
+            continue;
+        }
+        const child = proc.childProcess;
+        if (!child && !proc.ptyProcess && !proc.sdkController)
+            continue;
+        if (child && (!child.pid || child.killed || child.exitCode != null || child.signalCode != null))
+            continue;
+        try {
+            const { getActiveModeratorBatchLogPath } = require('../group-chat/group-chat-moderator');
+            const logPath = getActiveModeratorBatchLogPath(match[1], proc.sessionId);
+            if (!logPath)
+                continue;
+            // Normal chat appends are async. Teardown must commit this line
+            // before killing the child and before the hard-exit grace timer.
+            const message = 'Maestro 关闭时，本轮主持人任务仍在运行，现已中断。已执行的操作可能已经生效，请先核实结果，再决定是否继续。';
+            const rawMessageId = 'notice:quit-interrupted:' + proc.sessionId;
+            const line = typeof formatLogLine === 'function'
+                ? formatLogLine(new Date().toISOString(), 'system', message, undefined, undefined, { messageId: rawMessageId })
+                : `${new Date().toISOString()}|system|${message}|messageId:${encodeURIComponent(rawMessageId)}\n`;
+            fs.mkdirSync(path.dirname(logPath), { recursive: true });
+            fs.appendFileSync(logPath, line, 'utf8');
+            interruptedModerators.add(proc.sessionId);
+        }
+        catch (error) {
+            logger_1.logger.warn('Could not record interrupted moderator turn on quit', 'Shutdown', {
+                sessionId: proc.sessionId,
+                error: String(error),
+            });
+        }
+    }
+}
 /**
  * Safety timeout for quit confirmation from the renderer.
  * If the renderer doesn't respond within this time (e.g., window already closing,
@@ -292,7 +348,14 @@ function createQuitHandler(deps) {
         // underlying mutex is already gone, aborting the main process
         // (Sentry MAESTRO-3B).
         logger_1.logger.info('Killing all running processes', 'Shutdown');
-        getProcessManager()?.killAll({ shutdown: true });
+        const processManager = getProcessManager();
+        try {
+            recordModeratorInterruptions(processManager);
+        }
+        catch (error) {
+            logger_1.logger.warn('Could not inspect active moderator turns on quit', 'Shutdown', { error: String(error) });
+        }
+        processManager?.killAll({ shutdown: true });
         // Clear power save blocker AFTER killAll() to prevent late process output
         // from re-arming the blocker via addBlockReason()
         powerManager.clearAllReasons();

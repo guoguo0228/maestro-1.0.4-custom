@@ -183,6 +183,6 @@ async function spawnGroupChatAgent(config) {
         const detail = spawnResult.errorCode ? '（' + spawnResult.errorCode + '）' : '';
         throw new Error(agentId + ' 进程启动失败' + detail);
     }
-    (0, group_chat_turn_metrics_1.beginGroupChatTurn)(sessionId);
+    (0, group_chat_turn_metrics_1.beginGroupChatTurn)(sessionId, { agentType: agentId });
     return spawnResult;
 }

@@ -39,13 +39,17 @@ Object.defineProperty(exports, "DEFAULT_CONTEXT_WINDOWS", { enumerable: true, ge
  * @returns Total context tokens used
  */
 function calculateContextTokens(stats, agentId) {
+    // Providers that report cacheRead INSIDE inputTokens (Codex, Antigravity)
+    // must not have it added again. Providers that report it separately
+    // (Claude, DSH) still need the addition.
+    const cacheReadIsSubset = stats.cacheReadIsSubsetOfInput === true;
     // OpenAI models have combined input+output context limits
     if (agentId && agentConstants_1.COMBINED_CONTEXT_AGENTS.has(agentId)) {
         return stats.inputTokens + (stats.cacheCreationInputTokens || 0) + stats.outputTokens;
     }
     // Claude models: total input = uncached + cache-hit + newly-cached
     // Output tokens don't consume the input context window
-    return (stats.inputTokens + (stats.cacheReadInputTokens || 0) + (stats.cacheCreationInputTokens || 0));
+    return (stats.inputTokens + (cacheReadIsSubset ? 0 : (stats.cacheReadInputTokens || 0)) + (stats.cacheCreationInputTokens || 0));
 }
 /**
  * Estimate context usage percentage when the agent doesn't provide it directly.

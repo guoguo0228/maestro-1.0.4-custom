@@ -4,3 +4,19 @@
 
 [data-pointer-tracking] [data-testid="unified-effort-thumb-track"] {transform: translate3d(var(--model-drag-thumb), 0, 0) !important; transition: none !important}
 [data-pointer-tracking] [data-testid="unified-effort-fill"] {transform: translate3d(var(--model-drag-fill), 0, 0) !important; transition: none !important}
+
+/* === Maestro 1B: IM-style message bubbles (single chat + group chat) === */
+.maestro-im-row{display:flex;flex-direction:row;width:100%;box-sizing:border-box;padding:8px 24px}
+.maestro-im-row--right{justify-content:flex-end}
+.maestro-im-row--left{justify-content:flex-start}
+.maestro-im-bubble{position:relative;max-width:80%;min-width:min(13rem,100%);overflow:hidden}
+.maestro-im-bubble--wide{min-width:min(17rem,100%)}
+.maestro-im-meta--reserve-right{padding-right:2.5rem}
+.maestro-im-bubble>*{min-width:0}
+.maestro-im-meta{display:flex;align-items:center;gap:.5rem;margin-bottom:.375rem;font-size:.6875rem;line-height:1.2;opacity:.75;flex-wrap:wrap}
+.maestro-im-meta--right{justify-content:flex-end}
+.maestro-im-meta--left{justify-content:flex-start}
+.maestro-im-author{font-size:.75rem;font-weight:500;line-height:1.2;opacity:1}
+.maestro-im-time{font-variant-numeric:tabular-nums;white-space:nowrap;line-height:1.2}
+.maestro-im-bubble .maestro-im-meta .maestro-im-time{opacity:.85}
+@media (max-width:40rem){.maestro-im-row{padding:8px 12px}.maestro-im-bubble{max-width:92%;min-width:min(11rem,100%)}}

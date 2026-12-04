@@ -16,6 +16,9 @@ const CopilotShutdownWaiter_1 = require("../CopilotShutdownWaiter");
 const agentConstants_1 = require("../../../shared/agentConstants");
 const generation_1 = require("../generation");
 const agentInstall_1 = require("../../../shared/agentInstall");
+const constants_1 = require("../../constants");
+const stderrSummary_1 = require("../utils/stderrSummary");
+const nativeCommandPermissionDenied = /^jetski: no output produced\s+[—–-]\s+a tool required the "command" permission that headless mode cannot prompt\b/im;
 /**
  * Handles process exit events for child processes.
  * Processes final batch mode output, detects errors, and emits events.
@@ -34,10 +37,16 @@ class ExitHandler {
      * done (currently: Copilot CLI - see `awaitCopilotShutdown`).
      * Callers fire-and-forget, so errors are caught internally.
      */
-    async handleExit(sessionId, code, exitingProcess) {
+    async handleExit(sessionId, code, exitingProcess, signal) {
         const managedProcess = exitingProcess ?? this.processes.get(sessionId);
         if (!managedProcess) {
-            this.emitter.emit('exit', sessionId, code);
+            this.emitter.emit('exit', sessionId, code, signal, {
+                signal: signal || null,
+                stopReason: null,
+                stderrSummary: null,
+                errorType: null,
+                commandPermissionDenied: null,
+            });
             return;
         }
         const { isBatchMode, isStreamJsonMode, outputParser, toolType } = managedProcess;
@@ -46,22 +55,30 @@ class ExitHandler {
         logger_1.logger.debug('[ProcessManager] Child process exit event', 'ProcessManager', {
             sessionId,
             code,
+            signal: signal || null,
             isBatchMode,
             isStreamJsonMode,
             jsonBufferLength: managedProcess.jsonBuffer?.length || 0,
-            jsonBufferPreview: managedProcess.jsonBuffer?.substring(0, 200),
+            jsonBufferPreview: managedProcess.jsonBuffer
+                ? (0, stderrSummary_1.sanitizeDiagnosticText)(managedProcess.jsonBuffer, { neutralizeDirectives: false }).substring(0, 200)
+                : undefined,
         });
         // Debug: Log exit details for synopsis sessions
         if (sessionId.includes('-synopsis-')) {
             logger_1.logger.info('[ProcessManager] Synopsis session exit', 'ProcessManager', {
                 sessionId,
                 exitCode: code,
+                signal: signal || null,
                 resultEmitted: managedProcess.resultEmitted,
                 streamedTextLength: managedProcess.streamedText?.length || 0,
-                streamedTextPreview: managedProcess.streamedText?.substring(0, 200) || '(empty)',
+                streamedTextPreview: managedProcess.streamedText
+                    ? (0, stderrSummary_1.sanitizeDiagnosticText)(managedProcess.streamedText, { neutralizeDirectives: false }).substring(0, 200)
+                    : '(empty)',
                 stdoutBufferLength: managedProcess.stdoutBuffer?.length || 0,
                 stderrBufferLength: managedProcess.stderrBuffer?.length || 0,
-                stderrPreview: managedProcess.stderrBuffer?.substring(0, 200) || '(empty)',
+                stderrPreview: managedProcess.stderrBuffer
+                    ? (0, stderrSummary_1.sanitizeDiagnosticText)(managedProcess.stderrBuffer, { neutralizeDirectives: false }).substring(0, 200)
+                    : '(empty)',
             });
         }
         // Copilot CLI: wait for the on-disk shutdown marker before emitting
@@ -89,12 +106,27 @@ class ExitHandler {
             logger_1.logger.warn('[ProcessManager] Session re-spawned during exit handling, suppressing all exit side effects', 'ProcessManager', { sessionId, code });
             return;
         }
+        const isModerator = constants_1.REGEX_MODERATOR_SESSION.test(sessionId);
+        // Shutdown already recorded this particular turn and is now terminating it.
+        if (isModerator && require("../../app-lifecycle/quit-handler").wasModeratorInterruptedOnQuit(sessionId)) {
+            managedProcess.interrupted = true;
+            managedProcess.errorEmitted = true;
+        }
+        const isUserStopped = Boolean(managedProcess.interrupted ||
+            managedProcess.stopReason === 'cancelled' ||
+            managedProcess.stopReason === 'stopped');
+        if (isUserStopped) {
+            managedProcess.interrupted = true;
+        }
         // An in-turn error notice still held at exit had nothing after it, so the
         // turn ended on it. Emit it first: ahead of the exit event it explains, and
         // ahead of detectErrorFromExit below, which would report a vaguer failure.
         // A notice still undecided when the user pressed Stop is dropped instead:
         // the turn ended on the stop, not on the notice, and raising it would show a
         // red error for a turn the user deliberately abandoned (see `interrupted`).
+        let detectedError = !managedProcess.interrupted && managedProcess.provisionalError
+            ? managedProcess.provisionalError
+            : null;
         if (managedProcess.interrupted) {
             managedProcess.provisionalError = undefined;
         }
@@ -115,7 +147,7 @@ class ExitHandler {
             logger_1.logger.debug('[ProcessManager] Processing remaining jsonBuffer at exit', 'ProcessManager', {
                 sessionId,
                 remainingLineLength: remainingLine.length,
-                remainingLinePreview: remainingLine.substring(0, 200),
+                remainingLinePreview: (0, stderrSummary_1.sanitizeDiagnosticText)(remainingLine, { neutralizeDirectives: false }).substring(0, 200),
             });
             // Scoped to the parse alone. A malformed last line is an expected,
             // recoverable condition with a defined fallback (emit it raw), but
@@ -172,6 +204,7 @@ class ExitHandler {
                     if (managedProcess.sshRemoteId) {
                         agentError.sshRemoteId = managedProcess.sshRemoteId;
                     }
+                    detectedError = agentError;
                     (0, agentErrorEmit_1.emitAgentErrorAfterOutput)(this.emitter, this.bufferManager, sessionId, managedProcess, agentError, { flushStreamedText: true });
                 }
             }
@@ -196,7 +229,7 @@ class ExitHandler {
         // A CLI that never started is not a crash. Classified ahead of the parser,
         // whose fallback for an unrecognized non-zero exit is the bare
         // "Agent exited with code N" that gives the user nothing to act on.
-        if (!managedProcess.errorEmitted && code !== 0) {
+        if (!managedProcess.errorEmitted && !isUserStopped && code !== 0) {
             const notInstalled = this.notInstalledError(sessionId, managedProcess, {
                 exitCode: code,
                 stderr: managedProcess.stderrBuffer || '',
@@ -209,29 +242,118 @@ class ExitHandler {
                     exitCode: code,
                     command: managedProcess.command,
                 });
+                detectedError = notInstalled;
                 (0, agentErrorEmit_1.emitAgentErrorAfterOutput)(this.emitter, this.bufferManager, sessionId, managedProcess, notInstalled);
             }
         }
-        // Check for errors using the parser (if not already emitted)
-        if (outputParser && !managedProcess.errorEmitted) {
-            const agentError = outputParser.detectErrorFromExit(code, managedProcess.stderrBuffer || '', managedProcess.stdoutBuffer || managedProcess.streamedText || '');
+        // agy can exit 0 or 1 after refusing a command in print mode. Pass only this
+        // native stderr signature via exitContext so Layer 2 can surface a clear notice.
+        let commandPermissionDenied = null;
+        if (toolType === 'antigravity' &&
+            !managedProcess.sshRemoteId &&
+            !managedProcess.interrupted &&
+            !managedProcess.errorEmitted &&
+            !signal &&
+            (code === 0 || code === 1) &&
+            nativeCommandPermissionDenied.test(managedProcess.stderrBuffer || '')) {
+            const id = managedProcess.agentSessionId;
+            const conversationId = managedProcess.sessionIdEmitted &&
+                typeof id === 'string' &&
+                /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
+                ? id
+                : undefined;
+            commandPermissionDenied = {
+                kind: 'antigravity-command-permission',
+                conversationId,
+                isModerator,
+            };
+        }
+        // Surface internal watchdog stop reasons (timedOut / modeUnavailable / registrationFailed)
+        // ahead of generic detectErrorFromExit so they are neither swallowed nor misclassified.
+        if (!managedProcess.errorEmitted &&
+            !managedProcess.interrupted &&
+            !commandPermissionDenied &&
+            managedProcess.stopReason &&
+            managedProcess.stopReason !== 'cancelled' &&
+            managedProcess.stopReason !== 'stopped') {
+            let stopAgentError = null;
+            if (managedProcess.stopReason === 'timedOut') {
+                stopAgentError = {
+                    type: 'network_error',
+                    message: '无头进程运行超时，已被看门狗中止。',
+                    recoverable: true,
+                    agentId: toolType,
+                    sessionId,
+                    sshRemoteId: managedProcess.sshRemoteId,
+                    timestamp: Date.now(),
+                    raw: { exitCode: code, signal: signal || null, stopReason: managedProcess.stopReason },
+                };
+            }
+            else if (managedProcess.stopReason === 'modeUnavailable') {
+                stopAgentError = {
+                    type: 'permission_denied',
+                    message: 'Antigravity 无头自动审批模式（--mode auto）当前不可用，已阻止降级执行。',
+                    recoverable: true,
+                    agentId: toolType,
+                    sessionId,
+                    sshRemoteId: managedProcess.sshRemoteId,
+                    timestamp: Date.now(),
+                    raw: { exitCode: code, signal: signal || null, stopReason: managedProcess.stopReason },
+                };
+            }
+            else if (managedProcess.stopReason === 'registrationFailed') {
+                stopAgentError = {
+                    type: 'agent_crashed',
+                    message: '无头进程未能完成宿主注册，已中止启动。',
+                    recoverable: true,
+                    agentId: toolType,
+                    sessionId,
+                    sshRemoteId: managedProcess.sshRemoteId,
+                    timestamp: Date.now(),
+                    raw: { exitCode: code, signal: signal || null, stopReason: managedProcess.stopReason },
+                };
+            }
+            if (stopAgentError) {
+                detectedError = stopAgentError;
+                (0, agentErrorEmit_1.emitAgentErrorAfterOutput)(this.emitter, this.bufferManager, sessionId, managedProcess, stopAgentError);
+            }
+        }
+        // Check for errors using the parser (if not already emitted, stopped by user, or matched as jetski)
+        if (outputParser && !managedProcess.errorEmitted && !commandPermissionDenied && !isUserStopped) {
+            const parserCode = code === null && signal ? null : code;
+            const rawDetected = outputParser.detectErrorFromExit(parserCode, managedProcess.stderrBuffer || '', managedProcess.stdoutBuffer || managedProcess.streamedText || '', signal);
             // ssh that never reached the host exits 255, and every parser's last
             // resort calls a bare non-zero exit a crash ("Agent exited with code
             // 255"). Emitting that here would set errorEmitted and skip the SSH
             // checks below, so the outage dialog and the availability retry, which
             // both key on a network_error carrying sshRemoteId, never fire.
-            const isSshTransportCrash = agentError?.type === 'agent_crashed' &&
+            const isSshTransportCrash = rawDetected?.type === 'agent_crashed' &&
                 Boolean(managedProcess.sshRemoteId) &&
                 (0, sshConnection_1.isSshConnectionFailure)(code) &&
                 !managedProcess.interrupted;
-            if (agentError && !isSshTransportCrash) {
-                agentError.sessionId = sessionId;
+            if (rawDetected && !isSshTransportCrash) {
+                rawDetected.sessionId = sessionId;
                 if (managedProcess.sshRemoteId) {
-                    agentError.sshRemoteId = managedProcess.sshRemoteId;
+                    rawDetected.sshRemoteId = managedProcess.sshRemoteId;
                 }
+                if (signal) {
+                    rawDetected.signal = rawDetected.signal || signal;
+                    if (rawDetected.raw && typeof rawDetected.raw === 'object' && !rawDetected.raw.signal) {
+                        rawDetected.raw = { ...rawDetected.raw, signal };
+                    }
+                    if (typeof rawDetected.message === 'string' && !rawDetected.message.includes(signal)) {
+                        rawDetected.message = rawDetected.message.replace(/\bwith code null\b/gi, `by signal ${signal}`);
+                        if (!rawDetected.message.includes(signal)) {
+                            rawDetected.message = `${rawDetected.message} (signal ${signal})`;
+                        }
+                    }
+                }
+                const agentError = (0, stderrSummary_1.sanitizeAgentErrorPayload)(rawDetected);
+                detectedError = agentError;
                 logger_1.logger.debug('[ProcessManager] Error detected from exit', 'ProcessManager', {
                     sessionId,
                     exitCode: code,
+                    signal: signal || null,
                     errorType: agentError.type,
                     errorMessage: agentError.message,
                 });
@@ -240,11 +362,12 @@ class ExitHandler {
         }
         // Tell the reachability tracker how ssh ended. A Stop kills the local ssh
         // client, which then exits 255 too, so a stopped turn proves nothing.
-        if (managedProcess.sshRemoteId && !managedProcess.interrupted) {
+        if (managedProcess.sshRemoteId && !isUserStopped) {
             (0, ssh_reachability_1.noteSshExit)(managedProcess.sshRemoteId, code);
         }
         // Check for SSH-specific errors at exit (only when running via SSH remote)
         if (!managedProcess.errorEmitted &&
+            !isUserStopped &&
             managedProcess.sshRemoteId &&
             (code !== 0 || managedProcess.stderrBuffer)) {
             // Only check stderr for SSH errors - NOT stdout.
@@ -253,17 +376,19 @@ class ExitHandler {
             // error patterns like "command not found". Real SSH transport errors appear
             // on stderr (shell init failures, connection drops, missing binaries).
             const stderrToCheck = managedProcess.stderrBuffer || '';
+            const safeStderrPreview300 = (0, stderrSummary_1.sanitizeDiagnosticText)(stderrToCheck, { neutralizeDirectives: false }).substring(0, 300);
+            const safeStderrPreview500 = (0, stderrSummary_1.sanitizeDiagnosticText)(stderrToCheck, { neutralizeDirectives: false }).substring(0, 500);
             // Log detailed info before SSH error check to help debug shell parse errors
             logger_1.logger.info('[ProcessManager] Checking for SSH errors at exit', 'ProcessManager', {
                 sessionId,
                 exitCode: code,
                 sshRemoteId: managedProcess.sshRemoteId,
                 stderrLength: stderrToCheck.length,
-                stderrPreview: stderrToCheck.substring(0, 300),
+                stderrPreview: safeStderrPreview300,
             });
             const sshError = (0, error_patterns_1.matchSshErrorPattern)(stderrToCheck);
             if (sshError) {
-                const agentError = {
+                const agentError = (0, stderrSummary_1.sanitizeAgentErrorPayload)({
                     type: sshError.type,
                     message: sshError.message,
                     recoverable: sshError.recoverable,
@@ -275,15 +400,16 @@ class ExitHandler {
                         exitCode: code,
                         stderr: stderrToCheck,
                     },
-                };
+                });
                 // Log at INFO level so it's visible in system logs
                 logger_1.logger.info('[ProcessManager] SSH error detected at exit', 'ProcessManager', {
                     sessionId,
                     exitCode: code,
-                    errorType: sshError.type,
-                    errorMessage: sshError.message,
-                    stderrPreview: stderrToCheck.substring(0, 500),
+                    errorType: agentError.type,
+                    errorMessage: agentError.message,
+                    stderrPreview: safeStderrPreview500,
                 });
+                detectedError = agentError;
                 (0, agentErrorEmit_1.emitAgentErrorAfterOutput)(this.emitter, this.bufferManager, sessionId, managedProcess, agentError);
             }
             else if (code === sshConnection_1.SSH_CONNECTION_FAILED_EXIT_CODE && !managedProcess.interrupted) {
@@ -292,7 +418,7 @@ class ExitHandler {
                 // UNKNOWN port 65535`) or a host that dropped mid-handshake. Without
                 // this the turn just ended, with no error on the tab at all.
                 const remote = (0, getters_1.getSshRemoteById)(managedProcess.sshRemoteId);
-                const agentError = {
+                const agentError = (0, stderrSummary_1.sanitizeAgentErrorPayload)({
                     type: 'network_error',
                     message: (0, sshConnection_1.describeSshUnreachable)(remote ?? { name: '', host: managedProcess.sshRemoteId }, stderrToCheck),
                     recoverable: true,
@@ -301,12 +427,13 @@ class ExitHandler {
                     sshRemoteId: managedProcess.sshRemoteId,
                     timestamp: Date.now(),
                     raw: { exitCode: code, stderr: stderrToCheck },
-                };
+                });
                 logger_1.logger.info('[ProcessManager] SSH connection failure at exit', 'ProcessManager', {
                     sessionId,
                     sshRemoteId: managedProcess.sshRemoteId,
-                    stderrPreview: stderrToCheck.substring(0, 500),
+                    stderrPreview: safeStderrPreview500,
                 });
+                detectedError = agentError;
                 (0, agentErrorEmit_1.emitAgentErrorAfterOutput)(this.emitter, this.bufferManager, sessionId, managedProcess, agentError);
             }
             else if (code !== 0) {
@@ -315,7 +442,7 @@ class ExitHandler {
                     sessionId,
                     exitCode: code,
                     sshRemoteId: managedProcess.sshRemoteId,
-                    stderrPreview: stderrToCheck.substring(0, 500),
+                    stderrPreview: safeStderrPreview500,
                 });
             }
         }
@@ -352,6 +479,7 @@ class ExitHandler {
                 raw: { exitCode: code },
             };
             logger_1.logger.warn('[ProcessManager] omp exited with no result, error, or output - surfacing recoverable error', 'ProcessManager', { sessionId, exitCode: code });
+            detectedError = agentError;
             (0, agentErrorEmit_1.emitAgentErrorAfterOutput)(this.emitter, this.bufferManager, sessionId, managedProcess, agentError);
         }
         // Clean up temp image files if any
@@ -403,7 +531,25 @@ class ExitHandler {
         for (const sample of managedProcess.callTimer?.finish() ?? []) {
             this.emitter.emit('token-speed', sessionId, managedProcess.toolType, sample);
         }
-        this.emitter.emit('exit', sessionId, code);
+        let errorType = detectedError?.type || null;
+        if (!errorType && !isUserStopped && managedProcess.errorEmitted && outputParser) {
+            const inferred = outputParser.detectErrorFromExit(code === 0 ? 1 : code, managedProcess.stderrBuffer || '', managedProcess.stdoutBuffer || managedProcess.streamedText || '', signal);
+            errorType = inferred?.type || null;
+        }
+        const stderrSummary = managedProcess.stderrBuffer
+            ? (0, stderrSummary_1.buildStderrSummary)(managedProcess.stderrBuffer, {
+                headTruncated: Boolean(managedProcess.stderrTruncated && !managedProcess.stderrTruncatedClean),
+                verifiedCleanHead: Boolean(managedProcess.stderrTruncated && managedProcess.stderrTruncatedClean),
+            })
+            : null;
+        const exitContext = {
+            signal: signal || null,
+            stopReason: managedProcess.stopReason || null,
+            stderrSummary: stderrSummary || null,
+            errorType,
+            commandPermissionDenied: commandPermissionDenied || null,
+        };
+        this.emitter.emit('exit', sessionId, code, signal, exitContext);
     }
     /**
      * True when a newer spawn has taken over this session id, so this process's
@@ -603,9 +749,10 @@ class ExitHandler {
      */
     handleError(sessionId, error) {
         const managedProcess = this.processes.get(sessionId);
+        const safeErrorMsg = (0, stderrSummary_1.sanitizeDiagnosticText)(error?.message || String(error), { neutralizeDirectives: false });
         logger_1.logger.error('[ProcessManager] Child process error', 'ProcessManager', {
             sessionId,
-            error: error.message,
+            error: safeErrorMsg,
         });
         // Emit agent error for process spawn failures. ENOENT means the binary is
         // not there at all, which the user fixes by installing it - not by
@@ -617,15 +764,17 @@ class ExitHandler {
                 command: managedProcess.command,
             })
             : null;
+        let emittedError = null;
         if (managedProcess && !managedProcess.errorEmitted && notInstalled) {
             managedProcess.errorEmitted = true;
-            this.emitter.emit('agent-error', sessionId, notInstalled);
+            emittedError = (0, stderrSummary_1.sanitizeAgentErrorPayload)(notInstalled);
+            this.emitter.emit('agent-error', sessionId, emittedError);
         }
         else if (managedProcess && !managedProcess.errorEmitted) {
             managedProcess.errorEmitted = true;
-            const agentError = {
+            const agentError = (0, stderrSummary_1.sanitizeAgentErrorPayload)({
                 type: 'agent_crashed',
-                message: `Agent process error: ${error.message}`,
+                message: `Agent process error: ${safeErrorMsg}`,
                 recoverable: true,
                 agentId: managedProcess.toolType,
                 sessionId,
@@ -634,15 +783,22 @@ class ExitHandler {
                 raw: {
                     stderr: error.message,
                 },
-            };
+            });
+            emittedError = agentError;
             this.emitter.emit('agent-error', sessionId, agentError);
         }
         // Clean up temp image files if any
         if (managedProcess?.tempImageFiles && managedProcess.tempImageFiles.length > 0) {
             (0, imageUtils_1.cleanupTempFiles)(managedProcess.tempImageFiles);
         }
-        this.emitter.emit('data', sessionId, `[error] ${error.message}`);
-        this.emitter.emit('exit', sessionId, 1);
+        this.emitter.emit('data', sessionId, `[error] ${safeErrorMsg}`);
+        this.emitter.emit('exit', sessionId, 1, undefined, {
+            signal: null,
+            stopReason: managedProcess?.stopReason || null,
+            stderrSummary: error?.message ? (0, stderrSummary_1.buildStderrSummary)(error.message) : null,
+            errorType: emittedError?.type || null,
+            commandPermissionDenied: null,
+        });
         this.processes.delete(sessionId);
     }
 }

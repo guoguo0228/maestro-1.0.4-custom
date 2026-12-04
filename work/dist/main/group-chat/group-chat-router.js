@@ -64,6 +64,7 @@ exports.extractAutoRunDirectives = extractAutoRunDirectives;
 exports.routeUserMessage = routeUserMessage;
 exports.routeModeratorResponse = routeModeratorResponse;
 exports.routeAgentResponse = routeAgentResponse;
+exports.recordGroupChatHistory = recordGroupChatHistory;
 exports.spawnModeratorSynthesis = spawnModeratorSynthesis;
 exports.respawnParticipantWithRecovery = respawnParticipantWithRecovery;
 const os = __importStar(require("os"));
@@ -72,6 +73,7 @@ const group_chat_storage_1 = require("./group-chat-storage");
 const { resolveGroupChatMode } = require("./group-chat-queue");
 const group_chat_log_1 = require("./group-chat-log");
 const group_chat_turn_metrics_1 = require("./group-chat-turn-metrics");
+const group_chat_stats_1 = require("./group-chat-stats");
 const idle_watchdog_1 = require("../utils/idle-watchdog");
 const group_chat_types_1 = require("../../shared/group-chat-types");
 Object.defineProperty(exports, "extractAllMentions", { enumerable: true, get: function () { return group_chat_types_1.extractAllMentions; } });
@@ -91,7 +93,42 @@ const claudeTokenMode_1 = require("../../shared/claudeTokenMode");
 const dataUrl_1 = require("../../shared/dataUrl");
 // Import emitters from IPC handlers (will be populated after handlers are registered)
 const groupChat_1 = require("../ipc/handlers/groupChat");
+const { postRoomNotice } = require("./group-chat-notices");
+const { sanitizeRoomHistoryForPrompt, sanitizeNoticeContent } = require("./room-text-safety");
+const crypto = require("node:crypto");
 const LOG_CONTEXT = '[GroupChatRouter]';
+/** A stable per-message/per-content key for notices that share a room turn. */
+function noticeKey(kind, turnId, content) {
+    const hash = crypto.createHash('sha1').update(String(content || '')).digest('hex').slice(0, 10);
+    // Hash before the (potentially long) turnId: messageId is capped at 160
+    // chars downstream, and truncating the hash would let two different
+    // warnings in one turn collide.
+    return `notice:${kind}:${hash}:${turnId}`;
+}
+/** Warnings and notices emitted by the router share one emitter source. */
+function emitRoomMessage(groupChatId, message) {
+    groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, message);
+}
+/** Post a router notice without making the caller async (warnings only). */
+function postRouterNotice(groupChatId, notice) {
+    void postRoomNotice(groupChatId, notice, { emitMessage: emitRoomMessage })
+        .catch((error) => logger_1.logger.warn('Could not persist group chat notice', LOG_CONTEXT, {
+        groupChatId,
+        kind: notice?.kind,
+        error: String(error),
+    }));
+}
+/**
+ * The room turn a router-level notice belongs to. Set when a user message is
+ * accepted; used to dedupe repeated warnings without suppressing a later turn.
+ */
+const roomTurnIds = new Map();
+function setRoomTurnId(groupChatId, turnId) {
+    roomTurnIds.set(groupChatId, turnId);
+}
+function getRoomTurnId(groupChatId) {
+    return roomTurnIds.get(groupChatId) || `room:${groupChatId}`;
+}
 function groupWorkingDirectory(chat, agent) {
     if (agent?.sshRemoteConfig?.enabled) {
         const remoteCwd = agent.sshRemoteConfig.workingDirOverride || agent.cwd;
@@ -166,10 +203,16 @@ function moderatorInstanceId(chat) {
     // The moderator is a room-owned session with a stable ID across batch processes.
     return chat.id ? `group-chat-${chat.id}-moderator` : undefined;
 }
-function reportLaunchWarning(groupChatId, message) {
+function reportLaunchWarning(groupChatId, message, turnId) {
     logger_1.logger.warn(message, LOG_CONTEXT);
-    groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-        timestamp: new Date().toISOString(), from: 'system', content: message,
+    const content = String(message).startsWith('⚠️') ? String(message) : '⚠️ ' + String(message);
+    const resolvedTurn = turnId || getRoomTurnId(groupChatId);
+    postRouterNotice(groupChatId, {
+        kind: 'launch-warning',
+        turnId: resolvedTurn,
+        messageId: noticeKey('launch-warning', resolvedTurn, content),
+        terminal: false,
+        content,
     });
 }
 function moderatorExecutionNote(mode) {
@@ -187,7 +230,7 @@ async function spawnRoomAgent(groupChatId, roomSettings, sourceSession, config) 
     const readOnlyMode = permissionMode === 'readonly';
     const grantSessionId = config.grantSessionId;
     const additionalDirectories = isSshEnabled ? [] : sourceSession?.additionalDirectories ?? [];
-    const warn = message => reportLaunchWarning(groupChatId, message);
+    const warn = message => reportLaunchWarning(groupChatId, message, config.sessionId);
     let relayPrepared = false;
     try {
         signal?.throwIfAborted();
@@ -353,13 +396,45 @@ const pendingSynthesisRounds = new Set();
  */
 async function recordGroupChatHistory(groupChatId, entry) {
     try {
-        const measured = (0, group_chat_turn_metrics_1.finishGroupChatTurn)(groupChatId, entry.participantName);
+        // `statsSource` is an internal hint, never a history.jsonl field: the
+        // autorun completion handler marks its turn 'auto', every other caller
+        // falls through to 'user'.
+        const { statsSource, ...historyFields } = entry;
+        const measured = (0, group_chat_turn_metrics_1.takeGroupChatTurn)(groupChatId, entry.participantName);
         const historyEntry = await (0, group_chat_storage_1.addGroupChatHistoryEntry)(groupChatId, {
-            ...measured,
-            ...entry,
+            ...measured.metrics,
+            ...historyFields,
         });
         groupChat_1.groupChatEmitters.emitHistoryEntry?.(groupChatId, historyEntry);
         logger_1.logger.debug(`[GroupChatRouter] Added ${entry.type} history entry for ${entry.participantName}: ${entry.summary.substring(0, 50)}...`);
+        // Measured AI turns get the same query_events row an ordinary tab would
+        // write. Unmeasured turns (a user prompt, a spawn failure, a
+        // renderer-delegated !autorun batch that already recorded itself) are
+        // intentionally not inserted a second time.
+        if (measured.startTime !== null &&
+            (entry.type === 'response' || entry.type === 'synthesis' || entry.type === 'delegation')) {
+            try {
+                const chat = await (0, group_chat_storage_1.loadGroupChat)(groupChatId);
+                if (chat) {
+                    await (0, group_chat_stats_1.recordGroupChatStats)({
+                        chat,
+                        groupChatId,
+                        participantName: entry.participantName,
+                        startTime: measured.startTime,
+                        duration: measured.metrics.elapsedTimeMs,
+                        usage: measured.usage,
+                        source: statsSource === 'auto' ? 'auto' : 'user',
+                    });
+                }
+            }
+            catch (statsError) {
+                logger_1.logger.warn('Failed to record group chat stats (non-fatal)', LOG_CONTEXT, {
+                    error: statsError instanceof Error ? statsError.message : String(statsError),
+                    groupChatId,
+                    participantName: entry.participantName,
+                });
+            }
+        }
     }
     catch (error) {
         logger_1.logger.error(`Failed to add history entry for ${entry.participantName}`, LOG_CONTEXT, {
@@ -468,7 +543,7 @@ function settleGroupChatToIdle(groupChatId) {
  */
 function setModeratorResponseTimeout(groupChatId, processManager, sessionId) {
     clearModeratorResponseTimeout(groupChatId);
-    const giveUp = (reason, budgetMs) => {
+    const giveUp = async (reason, budgetMs) => {
         clearModeratorResponseTimeout(groupChatId);
         if (sessionId)
             (0, group_chat_moderator_1.finishModeratorBatch)(groupChatId, sessionId);
@@ -489,19 +564,30 @@ function setModeratorResponseTimeout(groupChatId, processManager, sessionId) {
         // prefix silently kills nothing and the timeout goes back to being a report
         // with no teeth.
         killTimedOutSession(sessionId, processManager, 'moderator');
-        groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-            timestamp: new Date().toISOString(),
-            from: 'system',
-            content: `⚠️ Moderator ${reason} after ${budgetMs / 60000} minutes and was stopped. Resetting to idle. You can send another message to retry.`,
-        });
+        const reasonText = reason === 'went silent' ? '长时间没有响应' : '超过单轮时限';
+        await postRoomNotice(groupChatId, {
+            kind: 'moderator-timeout',
+            turnId: sessionId || `${groupChatId}:moderator-timeout:${Date.now()}`,
+            terminal: true,
+            content: `⚠️ 主持人本轮${reasonText}，已停止该进程并回到空闲。可以再发一条消息重试。`,
+        }, { emitMessage: emitRoomMessage }).catch(() => { });
         groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId, 'idle');
         power_manager_1.powerManager.removeBlockReason(`groupchat:${groupChatId}`);
+    };
+    const fireModeratorTimeout = (reason, budgetMs) => {
+        void giveUp(reason, budgetMs).catch((error) => {
+            logger_1.logger.error('Moderator timeout handler failed', LOG_CONTEXT, {
+                groupChatId, reason, error: String(error),
+            });
+            groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId, 'idle');
+            power_manager_1.powerManager.removeBlockReason(`groupchat:${groupChatId}`);
+        });
     };
     const watchdog = (0, idle_watchdog_1.createIdleWatchdog)({
         idleMs: MODERATOR_RESPONSE_TIMEOUT_MS,
         maxMs: MODERATOR_MAX_DURATION_MS,
-        onIdle: () => giveUp('went silent', MODERATOR_RESPONSE_TIMEOUT_MS),
-        onMax: () => giveUp('exceeded the single-turn limit', MODERATOR_MAX_DURATION_MS),
+        onIdle: () => fireModeratorTimeout('went silent', MODERATOR_RESPONSE_TIMEOUT_MS),
+        onMax: () => fireModeratorTimeout('exceeded the single-turn limit', MODERATOR_MAX_DURATION_MS),
     });
     const signal = (0, group_chat_moderator_1.getModeratorSignal)(groupChatId);
     const onStop = () => clearModeratorResponseTimeout(groupChatId);
@@ -568,12 +654,14 @@ function setParticipantResponseTimeout(groupChatId, participantName, processMana
         // has no group-chat process of its own (the renderer drives the batch under
         // the agent's own session), so there is nothing to kill and nothing is: we
         // must never take down the user's actual agent to settle a room.
-        killTimedOutSession((0, group_chat_agent_1.getParticipantSessionId)(groupChatId, participantName), processManager, `participant ${participantName}`);
-        groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-            timestamp: new Date().toISOString(),
-            from: 'system',
-            content: `⚠️ @${participantName} ${reason} after ${budgetMs / 60000} minutes and was stopped.`,
-        });
+        const activeSessionId = (0, group_chat_agent_1.getParticipantSessionId)(groupChatId, participantName);
+        killTimedOutSession(activeSessionId, processManager, `participant ${participantName}`);
+        await postRoomNotice(groupChatId, {
+            kind: 'participant-timeout',
+            turnId: activeSessionId || `${groupChatId}:${participantName}:timeout:${Date.now()}`,
+            terminal: true,
+            content: `⚠️ @${participantName} 本轮超过 ${Math.round(budgetMs / 60000)} 分钟没有响应，已停止该进程。`,
+        }, { emitMessage: emitRoomMessage }).catch(() => { });
         // Log a timeout response so the moderator knows what happened
         try {
             const { loadGroupChat } = await Promise.resolve().then(() => __importStar(require('./group-chat-storage')));
@@ -1082,6 +1170,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
             ...(images && images.length > 0 && { images }),
         };
         groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, userMessage);
+        setRoomTurnId(groupChatId, messageId || `room:${groupChatId}:${Date.now()}`);
         // Without the agent list every non-participant would read as unmatched.
         if (getSessionsCallback) {
             await warnAboutUnmatchedMentions(groupChatId, chat.logPath, message, mentionableNames(chat.participants, getSessionsCallback()), 'user');
@@ -1104,6 +1193,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
         if (processManager && agentDetector && explicitParticipantNames.length > 0) {
             pendingExplicitParticipantHandoffs.set(groupChatId, {
                 message,
+                messageId,
                 participantNames: explicitParticipantNames,
                 readOnly,
                 permissionMode: requestedMode,
@@ -1163,7 +1253,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
             // Build the prompt with context
             const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
             logger_1.logger.debug(`[GroupChat:Debug] Chat history entries: ${chatHistory.length}`);
-            const historyContext = chatHistory
+            const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
                 .slice(-20)
                 .map((m) => `[${m.from}]: ${m.content}`)
                 .join('\n');
@@ -1267,17 +1357,38 @@ ${moderatorExecutionNote(effectiveMode)}`;
                 if (!(0, group_chat_moderator_1.finishModeratorBatch)(groupChatId, sessionId))
                     throw error;
                 clearModeratorResponseTimeout(groupChatId);
+                // A user stop aborts the turn; it is not a moderator start failure.
+                if (signal?.aborted)
+                    throw error;
                 logger_1.logger.error(`Failed to spawn moderator for ${groupChatId}`, LOG_CONTEXT, { error });
                 (0, sentry_1.captureException)(error, { operation: 'groupChat:spawnModerator', groupChatId });
                 groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId, 'idle');
                 // Remove power block reason on error since we're going idle
                 power_manager_1.powerManager.removeBlockReason(`groupchat:${groupChatId}`);
+                const reason = error instanceof Error ? error.message : String(error);
+                const readonlyHint = /只读/.test(reason)
+                    ? ' 如果本轮是只读回合，请改用“标准”或“完全访问”，或更换支持只读的主持人。'
+                    : '';
+                await postRoomNotice(groupChatId, {
+                    kind: 'moderator-spawn-failed',
+                    turnId: messageId || sessionId,
+                    terminal: true,
+                    content: '❌ 主持人本轮没有启动：' + reason + '。未派发任何参与者任务。' +
+                        readonlyHint + '请检查主持人的权限模式或登录状态后重试。',
+                }, { emitMessage: emitRoomMessage }).catch(() => { });
                 if (error?.code) throw error;
-                throw new Error(`Failed to spawn moderator: ${error instanceof Error ? error.message : String(error)}`);
+                throw new Error(`Failed to spawn moderator: ${reason}`);
             }
         }
         else {
-            throw Object.assign(new Error('主持人会话尚未就绪。'), {code:'GROUP_CHAT_UNAVAILABLE'});
+            const reason = '主持人会话尚未就绪。';
+            await postRoomNotice(groupChatId, {
+                kind: 'moderator-spawn-failed',
+                turnId: messageId || getRoomTurnId(groupChatId),
+                terminal: true,
+                content: '❌ 主持人本轮没有启动：' + reason + '未派发任何参与者任务。请稍后重试。',
+            }, { emitMessage: emitRoomMessage }).catch(() => { });
+            throw Object.assign(new Error(reason), {code:'GROUP_CHAT_UNAVAILABLE'});
         }
     }
     else if (processManager && !agentDetector) {
@@ -1442,11 +1553,14 @@ function finishParticipantTurn(groupChatId, participantName, processManager, age
 async function announceToChat(groupChatId, logPath, content) {
     // Appended to the log as well as emitted: the moderator reads recent log
     // lines as context, so this is how it learns what happened to the handoff.
-    await (0, group_chat_log_1.appendToLog)(logPath, 'system', content);
+    // Neutralize routing sigils and strip control/credential noise: a system
+    // line is context, never a command.
+    const safeContent = sanitizeNoticeContent(content);
+    await (0, group_chat_log_1.appendToLog)(logPath, 'system', safeContent);
     groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
         timestamp: new Date().toISOString(),
         from: 'system',
-        content,
+        content: safeContent,
     });
 }
 /**
@@ -1645,7 +1759,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                     previousResponse: displayMessage || message,
                     participantNames: pendingExplicitHandoff.participantNames,
                     savedImageFilenames: pendingExplicitHandoff.savedImageFilenames,
-                }, undefined, pendingExplicitHandoff.permissionMode);
+                }, undefined, pendingExplicitHandoff.permissionMode, pendingExplicitHandoff.messageId);
                 return;
             }
             catch (error) {
@@ -1720,15 +1834,18 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         // it later and still be closed out if it turns out to be unrunnable.
         const startAutoRunFor = (participant, matchingSession, targetFilename) => {
             if (readOnly) {
-                reportLaunchWarning(groupChatId, `本轮群聊为只读，无法为 @${participant.name} 启动 Auto Run。`);
+                reportLaunchWarning(groupChatId, `本轮群聊为只读，无法为 @${participant.name} 启动 Auto Run。`, getRoomTurnId(groupChatId));
                 return false;
             }
             if (!matchingSession?.autoRunFolderPath) {
                 console.warn(`[GroupChat:Debug] No autoRunFolderPath configured for ${participant.name} - skipping`);
-                groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-                    timestamp: new Date().toISOString(),
-                    from: 'system',
-                    content: `⚠️ No Auto Run folder configured for @${participant.name}. Open the agent in Maestro, go to the Auto Run tab, and configure a folder first.`,
+                const content = `⚠️ No Auto Run folder configured for @${participant.name}. Open the agent in Maestro, go to the Auto Run tab, and configure a folder first.`;
+                postRouterNotice(groupChatId, {
+                    kind: 'autorun-unavailable',
+                    turnId: getRoomTurnId(groupChatId),
+                    messageId: noticeKey('autorun-unavailable', getRoomTurnId(groupChatId), content),
+                    terminal: false,
+                    content,
                 });
                 return false;
             }
@@ -1761,10 +1878,13 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
             const participant = findParticipantForMention(autoRunName, updatedChat.participants, sessions);
             if (!participant) {
                 console.warn(`[GroupChat:Debug] Autorun participant ${autoRunName} not found in chat - skipping`);
-                groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-                    timestamp: new Date().toISOString(),
-                    from: 'system',
-                    content: `⚠️ Could not find participant @${autoRunName} for !autorun. Make sure the agent is added to the group chat.`,
+                const content = `⚠️ Could not find participant @${autoRunName} for !autorun. Make sure the agent is added to the group chat.`;
+                postRouterNotice(groupChatId, {
+                    kind: 'autorun-unavailable',
+                    turnId: getRoomTurnId(groupChatId),
+                    messageId: noticeKey('autorun-unavailable', getRoomTurnId(groupChatId), content),
+                    terminal: false,
+                    content,
                 });
                 continue;
             }
@@ -1817,7 +1937,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         const sessions = getSessionsCallback?.() || [];
         // Get chat history for context
         const chatHistory = await (0, group_chat_log_1.readLog)(updatedChat.logPath);
-        const historyContext = chatHistory
+        const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
             .slice(-15)
             .map((m) => `[${m.from}]: ${m.content.substring(0, 500)}${m.content.length > 500 ? '...' : ''}`)
             .join('\n');
@@ -1827,6 +1947,10 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         // turn's context. Returns whether the participant was actually started.
         const deliverToParticipant = async (participant, matchingSession, cwd) => {
             const participantName = participant.name;
+            // Declared outside the try so the catch can key its failure notice to
+            // this attempt. The const inside the try is block-scoped and would be
+            // invisible there.
+            let attemptedSessionId = '';
             try {
                 // Resolve agent configuration
                 const agent = await activeAgentDetector.getAgent(participant.agentId);
@@ -1863,6 +1987,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                 });
                 // Create a unique session ID for this batch process
                 const sessionId = `group-chat-${groupChatId}-participant-${participantName}-${Date.now()}`;
+                attemptedSessionId = sessionId;
                 logger_1.logger.debug(`[GroupChat:Debug] Generated session ID: ${sessionId}`);
                 const agentConfigValues = getAgentConfigCallback?.(participant.agentId) || {};
                 // Emit participant state change to show this participant is working
@@ -1930,7 +2055,12 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
                 });
                 const reason = error instanceof Error ? error.message : String(error);
                 groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'idle');
-                reportLaunchWarning(groupChatId, '@' + participantName + ' 未派发：' + reason);
+                await postRoomNotice(groupChatId, {
+                    kind: 'participant-spawn-failed',
+                    turnId: attemptedSessionId || `room:${groupChatId}:participant-spawn:${participantName}`,
+                    terminal: true,
+                    content: '⚠️ @' + participantName + ' 本轮没有派发：' + reason + '。其他参与者不受影响。',
+                }, { emitMessage: emitRoomMessage }).catch(() => { });
                 await recordGroupChatHistory(groupChatId, {
                     timestamp: Date.now(),
                     summary: participantName + ' 未派发：' + reason,
@@ -2004,10 +2134,13 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         if (autoRunDirectives.length > 0 &&
             mentions.length === 0 &&
             busyQueuedParticipants.length === 0) {
-            groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-                timestamp: new Date().toISOString(),
-                from: 'system',
-                content: '⚠️ The moderator included !autorun directives but none could be activated. You may need to send another message to retry.',
+            const content = '⚠️ The moderator included !autorun directives but none could be activated. You may need to send another message to retry.';
+            postRouterNotice(groupChatId, {
+                kind: 'autorun-unavailable',
+                turnId: getRoomTurnId(groupChatId),
+                messageId: noticeKey('autorun-unavailable', getRoomTurnId(groupChatId), content),
+                terminal: false,
+                content,
             });
         }
         groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId, 'idle');
@@ -2050,7 +2183,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
  * @param message - The message from the participant
  * @param processManager - The process manager (optional)
  */
-async function routeAgentResponse(groupChatId, participantName, message, _processManager) {
+async function routeAgentResponse(groupChatId, participantName, message, _processManager, statsSource) {
     logger_1.logger.debug(`[GroupChat:Debug] ========== ROUTE AGENT RESPONSE ==========`);
     logger_1.logger.debug(`[GroupChat:Debug] Group Chat ID: ${groupChatId}`);
     logger_1.logger.debug(`[GroupChat:Debug] Participant: ${participantName}`);
@@ -2115,6 +2248,7 @@ async function routeAgentResponse(groupChatId, participantName, message, _proces
         participantColor: participant.color || '#808080', // Default gray if no color assigned
         type: 'response',
         fullResponse: message,
+        ...(statsSource ? { statsSource } : {}),
     });
     // Note: The moderator runs in batch mode (one-shot per message), so we can't write to it.
     // Instead, we track pending responses and spawn a synthesis round after all participants respond.
@@ -2176,7 +2310,7 @@ async function spawnModeratorSynthesis(groupChatId, processManager, agentDetecto
     // Build the synthesis prompt with recent chat history
     const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
     logger_1.logger.debug(`[GroupChat:Debug] Chat history entries for synthesis: ${chatHistory.length}`);
-    const historyContext = chatHistory
+    const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
         .slice(-30)
         .map((m) => `[${m.from}]: ${m.content}`)
         .join('\n');
@@ -2273,11 +2407,13 @@ ${moderatorExecutionNote(effectiveMode)}`;
         // drop the flag so the next moderator turn isn't mis-tagged as synthesis.
         pendingSynthesisRounds.delete(groupChatId);
         const summary = '主持人未能启动汇总进程：' + (error instanceof Error ? error.message : String(error));
-        groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-            timestamp: new Date().toISOString(),
-            from: 'system',
-            content: summary,
-        });
+        await postRoomNotice(groupChatId, {
+            kind: 'synthesis-failed',
+            turnId: sessionId,
+            terminal: true,
+            content: '❌ 主持人汇总本轮没有启动：' + (error instanceof Error ? error.message : String(error)) +
+                '。参与者的回复已保留，可以再发一条消息继续。',
+        }, { emitMessage: emitRoomMessage }).catch(() => { });
         await recordGroupChatHistory(groupChatId, {
             timestamp: Date.now(),
             summary,
@@ -2333,7 +2469,7 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
     const readOnly = permissionMode === 'readonly';
     // Get chat history for additional context
     const chatHistory = await (0, group_chat_log_1.readLog)(chat.logPath);
-    const historyContext = chatHistory
+    const historyContext = sanitizeRoomHistoryForPrompt(chatHistory)
         .slice(-15)
         .map((m) => `[${m.from}]: ${m.content.substring(0, 500)}${m.content.length > 500 ? '...' : ''}`)
         .join('\n');

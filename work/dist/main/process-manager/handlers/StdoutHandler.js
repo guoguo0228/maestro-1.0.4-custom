@@ -8,6 +8,7 @@ const terminalFilter_1 = require("../../utils/terminalFilter");
 const bufferUtils_1 = require("../utils/bufferUtils");
 const provisionalAgentError_1 = require("../utils/provisionalAgentError");
 const agentErrorEmit_1 = require("../utils/agentErrorEmit");
+const stderrSummary_1 = require("../utils/stderrSummary");
 const usage_aggregator_1 = require("../../parsers/usage-aggregator");
 const error_patterns_1 = require("../../parsers/error-patterns");
 const agentConstants_1 = require("../../../shared/agentConstants");
@@ -422,11 +423,12 @@ class StdoutHandler {
                 // A notice the CLI may retry past does not end the turn. Hold it, and let
                 // the lines that follow decide (see resolveProvisionalError).
                 if (parsed !== null && outputParser.isProvisionalErrorNotice?.(parsed)) {
-                    managedProcess.provisionalError = agentError;
+                    const safeProvisional = (0, stderrSummary_1.sanitizeAgentErrorPayload)(agentError);
+                    managedProcess.provisionalError = safeProvisional;
                     logger_1.logger.info('[ProcessManager] Holding in-turn API error notice', 'ProcessManager', {
                         sessionId,
-                        errorType: agentError.type,
-                        errorMessage: agentError.message,
+                        errorType: safeProvisional.type,
+                        errorMessage: safeProvisional.message,
                     });
                     return;
                 }
@@ -566,6 +568,12 @@ class StdoutHandler {
             managedProcess.resultEmitted = false;
             managedProcess.streamedText = '';
         }
+        // A Codex process can carry several turns (Auto Run / piped stdin). The
+        // per-turn source guard must reset at the start of each one.
+        if (managedProcess.toolType === 'codex' &&
+            (parsed?.type === 'turn.started' || parsed?.payload?.type === 'task_started')) {
+            managedProcess.codexStatsSource = null;
+        }
         // Extract usage
         const usage = outputParser.extractUsage(event);
         if (usage) {
@@ -576,12 +584,34 @@ class StdoutHandler {
             // - cacheCreationInputTokens: new context being cached
             // These values directly represent current context window usage.
             //
-            // Codex reports CUMULATIVE session totals that must be normalized to deltas.
-            //
-            // Terminal has no usage reporting.
-            const normalizedUsageStats = managedProcess.toolType === 'codex' || managedProcess.toolType === 'claude-code'
-                ? normalizeUsageToDelta(managedProcess, usageStats)
-                : usageStats;
+            // Codex parser samples are already per-step/per-turn (or explicitly
+            // context-only for a cumulative baseline). Running the old cumulative
+            // delta normalizer on them would turn a resumed turn's baseline into a
+            // "turn" row again. Only unmarked legacy Codex samples fall through.
+            let normalizedUsageStats;
+            const codexTagged = managedProcess.toolType === 'codex' &&
+                (usage.statsMode === 'step' || usage.statsMode === 'turn' || usage.statsEligible === false);
+            if (codexTagged) {
+                if (usageStats.statsEligible !== false &&
+                    (usage.statsMode === 'step' || usage.statsMode === 'turn')) {
+                    const seen = managedProcess.codexStatsSource;
+                    if (usage.statsMode === 'step' && seen === 'turn') {
+                        usageStats.statsEligible = false;
+                    }
+                    else if (usage.statsMode === 'turn' && seen === 'step') {
+                        usageStats.statsEligible = false;
+                    }
+                    else if (!seen) {
+                        managedProcess.codexStatsSource = usage.statsMode;
+                    }
+                }
+                normalizedUsageStats = usageStats;
+            }
+            else {
+                normalizedUsageStats = managedProcess.toolType === 'codex' || managedProcess.toolType === 'claude-code'
+                    ? normalizeUsageToDelta(managedProcess, usageStats)
+                    : usageStats;
+            }
             this.emitter.emit('usage', sessionId, normalizedUsageStats);
         }
         // Extract session ID
@@ -744,9 +774,13 @@ class StdoutHandler {
             if (sessionId.includes('-synopsis-')) {
                 logger_1.logger.info('[ProcessManager] Synopsis result processing', 'ProcessManager', {
                     sessionId,
-                    eventText: event.text?.substring(0, 200) || '(empty)',
+                    eventText: event.text
+                        ? (0, stderrSummary_1.sanitizeDiagnosticText)(event.text, { neutralizeDirectives: false }).substring(0, 200)
+                        : '(empty)',
                     eventTextLength: event.text?.length || 0,
-                    streamedText: managedProcess.streamedText?.substring(0, 200) || '(empty)',
+                    streamedText: managedProcess.streamedText
+                        ? (0, stderrSummary_1.sanitizeDiagnosticText)(managedProcess.streamedText, { neutralizeDirectives: false }).substring(0, 200)
+                        : '(empty)',
                     streamedTextLength: managedProcess.streamedText?.length || 0,
                     resultTextLength: resultText.length,
                 });
@@ -763,7 +797,7 @@ class StdoutHandler {
             else if (sessionId.includes('-synopsis-')) {
                 logger_1.logger.warn('[ProcessManager] Synopsis result is empty - no text to emit', 'ProcessManager', {
                     sessionId,
-                    rawEvent: JSON.stringify(event).substring(0, 500),
+                    rawEvent: (0, stderrSummary_1.sanitizeDiagnosticText)(JSON.stringify(event), { neutralizeDirectives: false }).substring(0, 500),
                 });
             }
         }
@@ -811,6 +845,14 @@ class StdoutHandler {
             // This ensures we use the actual model's context limit, not a stale config value
             contextWindow: usage.contextWindow || managedProcess.contextWindow || agentConstants_1.FALLBACK_CONTEXT_WINDOW,
             reasoningTokens: usage.reasoningTokens,
+            // Provider-accounting semantics for this sample. `statsEligible:false`
+            // means "use it for the live context meter only"; the turn ledger must
+            // ignore it. `cacheReadIsSubsetOfInput` means cacheRead is already inside
+            // inputTokens and must not be added to token totals a second time.
+            statsEligible: usage.statsEligible,
+            statsMode: usage.statsMode,
+            cacheReadIsSubsetOfInput: usage.cacheReadIsSubsetOfInput,
+            agentType: managedProcess.toolType,
         };
         // A window is only AUTHORITATIVE when the parser saw it in the provider's
         // own payload; parsers seed the same field with config values and static

@@ -75050,6 +75050,50 @@ function dispatchCliChild(plan, command, args, options, onStop) {
     stopOwned: (child, reason) => { onStop(reason); plan.execution.stopOwned(child, reason); }
   });
 }
+function getCliStderrHelpers() {
+  return {
+    bufferUtils: cliMainModule("process-manager/utils/bufferUtils"),
+    stderrSummary: cliMainModule("process-manager/utils/stderrSummary")
+  };
+}
+function createBoundedStderrState() {
+  return { buffer: "", truncated: false, clean: true };
+}
+function appendCliStderr(state, chunk) {
+  const { appendToBufferWithState } = getCliStderrHelpers().bufferUtils;
+  return appendToBufferWithState(state.buffer, chunk, void 0, {
+    truncated: state.truncated,
+    clean: state.clean
+  });
+}
+function formatCliStderrSummary(state) {
+  if (!state?.buffer) return null;
+  const { stderrSummary } = getCliStderrHelpers();
+  const summary = stderrSummary.buildStderrSummary(state.buffer, {
+    headTruncated: Boolean(state.truncated),
+    neutralizeDirectives: false
+  });
+  return summary;
+}
+function sanitizeCliErrorText(text) {
+  if (typeof text !== "string" || !text.trim()) return text;
+  const { bufferUtils, stderrSummary } = getCliStderrHelpers();
+  if (stderrSummary.isHeadClippedDiagnostic(text)) {
+    return stderrSummary.SAFE_TRUNCATED_OMISSION;
+  }
+  const trimmed = text.trim();
+  if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && bufferUtils.hasUnclosedOrClippedStructure(trimmed)) {
+    return stderrSummary.SAFE_TRUNCATED_OMISSION;
+  }
+  const sanitized = stderrSummary.sanitizeDiagnosticText(text, { neutralizeDirectives: false });
+  if (sanitized === stderrSummary.SAFE_TRUNCATED_OMISSION) {
+    return stderrSummary.SAFE_TRUNCATED_OMISSION;
+  }
+  if (Buffer.byteLength(sanitized, "utf8") > stderrSummary.DEFAULT_MAX_BYTES) {
+    return stderrSummary.buildStderrSummary(sanitized, { neutralizeDirectives: false }) || stderrSummary.SAFE_TRUNCATED_OMISSION;
+  }
+  return sanitized;
+}
 async function spawnClaudeAgent(cwd, prompt, agentSessionId, readOnlyMode, sshRemoteConfig, overrides = {}, tokenSource = {}) {
   const env2 = buildExpandedEnv();
   const def = getAgentDefinition("claude-code");
@@ -75213,9 +75257,9 @@ async function spawnClaudeAgent(cwd, prompt, agentSessionId, readOnlyMode, sshRe
         }
       }
     });
-    let stderr = "";
+    let stderrState = createBoundedStderrState();
     child.stderr?.on("data", (data) => {
-      stderr += data.toString();
+      stderrState = appendCliStderr(stderrState, data.toString());
     });
     finalizeAgentStdin(child, sshStdinScript);
     child.on("close", (code) => {
@@ -75238,9 +75282,10 @@ async function spawnClaudeAgent(cwd, prompt, agentSessionId, readOnlyMode, sshRe
           usageStats
         });
       } else {
+        const stderrSummaryText = formatCliStderrSummary(stderrState);
         resolve23({
           success: false,
-          error: stderr || `Process exited with code ${code}`,
+          error: stderrSummaryText || `Process exited with code ${code}`,
           agentSessionId: sessionId,
           usageStats
         });
@@ -75513,7 +75558,7 @@ async function spawnJsonLineAgent(toolType, cwd, prompt, agentSessionId, readOnl
     let completedResult = false;
     let sessionId;
     let usageStats;
-    let stderr = "";
+    let stderrState = createBoundedStderrState();
     let errorText;
     const processEvent2 = (event) => {
       if (!event) return;
@@ -75559,7 +75604,7 @@ ${event.text}` : event.text;
       }
     });
     child.stderr?.on("data", (data) => {
-      stderr += data.toString();
+      stderrState = appendCliStderr(stderrState, data.toString());
     });
     finalizeAgentStdin(child, ssh ? sshStdinScript : stdinPrompt ? effectivePrompt : undefined);
     const agentName = def?.name || toolType;
@@ -75569,8 +75614,12 @@ ${event.text}` : event.text;
       }
       const responseText = result || streamedText || void 0;
       const hasAnswer = Boolean(responseText?.trim());
+      const stderrSummaryText = formatCliStderrSummary(stderrState);
+      if (errorText) {
+        errorText = sanitizeCliErrorText(errorText);
+      }
       if (toolType === "deepseek-harness" && !errorText && (!completedResult || code !== 0)) {
-        errorText = stderr || "DeepSeek Harness exited without a successful completed result.";
+        errorText = stderrSummaryText || "DeepSeek Harness exited without a successful completed result.";
       }
       if (nativeAgy && !errorText && (!completedResult || code !== 0)) errorText = "Antigravity did not finish the turn successfully.";
       if (stopReason) errorText = `Antigravity stopped: ${stopReason}`;
@@ -75584,7 +75633,7 @@ ${event.text}` : event.text;
       } else {
         resolve23({
           success: false,
-          error: errorText || stderr || `Process exited with code ${code}`,
+          error: errorText || stderrSummaryText || `Process exited with code ${code}`,
           agentSessionId: sessionId,
           usageStats
         });
@@ -122883,10 +122932,13 @@ async function send(agentIdArg, message, options) {
     }),
     (r2) => r2.success ? 0 : 1
   );
-  const response = buildResponse(agentId, agent2.name, result, agent2.toolType);
+  const safeResult = !result.success && typeof result.error === "string"
+    ? { ...result, error: sanitizeCliErrorText(result.error) }
+    : result;
+  const response = buildResponse(agentId, agent2.name, safeResult, agent2.toolType);
   console.log(JSON.stringify(response, null, 2));
-  if (!result.success) {
-    console.error(`maestro-cli send failed: ${result.error ?? "unknown error"}`);
+  if (!safeResult.success) {
+    console.error(`maestro-cli send failed: ${safeResult.error ?? "unknown error"}`);
     process.exit(1);
   }
   if (options.tab) {
