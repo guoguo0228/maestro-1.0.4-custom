@@ -62,6 +62,23 @@ class UsageRefreshScheduler {
         if (this.started)
             return;
         this.started = true;
+        void Promise.resolve().then(() => {
+            if (this.started && !Object.values((0,codexUsageStore_1.getAllCodexUsageSnapshots)()).some(usageQuota_1.hasUsefulCodexQuotaDetails)) {
+                return this.tick(CODEX_PROVIDER_ID);
+            }
+        }).catch(() => {});
+        // Start a single cold read for local Antigravity users while the window
+        // opens. The interval (including Off) still controls all recurring work.
+        const quotas = require('../stats/usage-dashboard-reads');
+        void quotas.getAntigravityQuota('cached').then(previous => {
+            if (!this.started) return;
+            const configured = this.deps.agentConfigsStore.get('configs', {}).antigravity;
+            if (previous || configured || this.deps.sessionsStore.get('sessions', []).some(s =>
+                s?.toolType === 'antigravity' && !s.sessionSshRemoteConfig?.enabled)) {
+                return quotas.getAntigravityQuota(false);
+            }
+        }).catch(() => {});
+
         this.reschedule();
         this.unsubscribe = this.deps.settingsStore.onDidChange('usageRefreshIntervals', () => this.reschedule());
     }
@@ -105,6 +122,7 @@ class UsageRefreshScheduler {
         const intervals = this.readIntervals();
         this.applyProvider(CLAUDE_PROVIDER_ID, intervals[CLAUDE_PROVIDER_ID] ?? 0);
         this.applyProvider(CODEX_PROVIDER_ID, intervals[CODEX_PROVIDER_ID] ?? 0);
+        this.applyProvider('antigravity', intervals[CODEX_PROVIDER_ID] ?? 0);
     }
     readIntervals() {
         const raw = this.deps.settingsStore.get('usageRefreshIntervals');
@@ -143,6 +161,9 @@ class UsageRefreshScheduler {
                     // sessions in the 7-day window. The user asked for live data.
                     mode: 'manual',
                 });
+            }
+            else if (providerId === 'antigravity') {
+                await require('../stats/usage-dashboard-reads').getAntigravityQuota(true);
             }
             else if (providerId === CODEX_PROVIDER_ID) {
                 await (0, codex_usage_startup_1.runCodexUsageSampling)({

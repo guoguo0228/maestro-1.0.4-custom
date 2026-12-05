@@ -931,6 +931,7 @@ function createGroupChatApi() {
     load: (id) => import_electron14.ipcRenderer.invoke("groupChat:load", id),
     delete: (id) => import_electron14.ipcRenderer.invoke("groupChat:delete", id),
     rename: (id, name) => import_electron14.ipcRenderer.invoke("groupChat:rename", id, name),
+    decideInvitation: (id, key, accept, mode) => import_electron14.ipcRenderer.invoke("groupChat:decideInvitation", id, key, accept, mode),
     update: (id, updates) => import_electron14.ipcRenderer.invoke("groupChat:update", id, updates),
     archive: (id, archived) => import_electron14.ipcRenderer.invoke("groupChat:archive", id, archived),
     // Chat log
@@ -1101,7 +1102,12 @@ function createStatsApi() {
     getDelegationByDay: (range = "all") => import_electron16.ipcRenderer.invoke("stats:get-delegation-by-day", range),
     // Token & cost usage aggregate (Cost & Tokens tab). Reads agent session
     // storage; `force` bypasses the accessor's in-memory memo for a refresh.
-    getTokenUsage: (query = {}, force = false) => import_electron16.ipcRenderer.invoke("stats:get-token-usage", query, force),
+    getAntigravityQuota:(force=false)=>import_electron16.ipcRenderer.invoke("stats:get-antigravity-quota",force==="cached"?"cached":force===true),
+    onAntigravityQuota:callback=>{
+        const listener=(_event,snapshot)=>callback(snapshot);
+        import_electron16.ipcRenderer.on("stats:antigravity-quota",listener);
+        return ()=>import_electron16.ipcRenderer.removeListener("stats:antigravity-quota",listener);
+    },getTokenUsage: (query = {}, force = false) => import_electron16.ipcRenderer.invoke("stats:get-token-usage", query, force),
     // Export every stats table for a range to `filePath`: one JSON file, or a
     // zip with one CSV per table. Main writes the file.
     exportUsage: (range, format, filePath) => import_electron16.ipcRenderer.invoke("stats:export", range, format, filePath),

@@ -168,11 +168,7 @@ function buildTarget(session, agentLevelEnvVars) {
     return { codexHome, codexHomeKey };
 }
 async function runCodexUsageSampling(deps) {
-    const codexAgent = await deps.agentDetector.getAgent('codex');
-    if (!codexAgent) {
-        logger_1.logger.warn('Skipping Codex usage sampling: codex agent not detected', LOG_CONTEXT);
-        return;
-    }
+    // This HTTP metadata read uses the account home directly. No CLI launch or agent discovery is required.
     const storedSessions = deps.sessionsStore.get('sessions', []);
     const codexSessions = storedSessions.filter((s) => s?.toolType === 'codex');
     const agentLevelEnvVars = getAgentLevelEnvVars(deps.agentConfigsStore);
@@ -230,8 +226,7 @@ async function runCodexUsageSampling(deps) {
     });
     const results = await Promise.allSettled(Array.from(targetsByKey.values()).map(async (target) => {
         try {
-            const snapshot = await (0, codex_usage_sampler_1.sampleCodexUsage)({ codexHome: target.codexHome });
-            (0, codexUsageStore_1.setCodexUsageSnapshot)(snapshot);
+            const snapshot = await sampleCodexHome(target,deps.afterResetHome);
             logger_1.logger.info('Stored Codex usage snapshot', LOG_CONTEXT, {
                 codexHomeKey: snapshot.codexHomeKey,
                 authState: snapshot.authState,
@@ -262,4 +257,28 @@ async function runCodexUsageSampling(deps) {
     if (unexpectedFailure) {
         throw unexpectedFailure.reason;
     }
+}
+
+// A startup probe, timer tick and manual refresh may reach the same home
+// concurrently. A successful reset must always start a post-redemption read.
+const codexReadsByHome = new Map();
+let onCodexSample = () => {};
+exports.onCodexQuotaSampled = fn => { onCodexSample = fn; };
+function sampleCodexHome(target, afterResetHome) {
+    const canonical = key => process.platform === 'win32' ? path_1.default.resolve(key).toLowerCase() : path_1.default.resolve(key);
+    const key = canonical(target.codexHomeKey);
+    const pending = codexReadsByHome.get(key);
+    if (pending && (!afterResetHome || canonical(afterResetHome) !== key)) return pending;
+    const request = (0,codex_usage_sampler_1.sampleCodexUsage)({codexHome:target.codexHome})
+        .then(snapshot => {
+            if (codexReadsByHome.get(key) === request) {
+                (0,codexUsageStore_1.setCodexUsageSnapshot)(snapshot);
+                onCodexSample();
+            }
+            return snapshot;
+        }).finally(() => {
+            if (codexReadsByHome.get(key) === request) codexReadsByHome.delete(key);
+        });
+    codexReadsByHome.set(key,request);
+    return request;
 }

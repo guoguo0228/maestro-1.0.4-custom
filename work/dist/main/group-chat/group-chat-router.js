@@ -828,6 +828,7 @@ function markParticipantResponded(groupChatId, participantName, successful = tru
         roundsWithReplies.add(pending);
     if (pending.size === 0) {
         pendingParticipantResponses.delete(groupChatId);
+        if (group_chat_moderator_1.isDirectRoomActive(groupChatId)) { settleGroupChatToIdle(groupChatId); return false; }
         if (roundsWithReplies.has(pending))
             return true;
         settleGroupChatToIdle(groupChatId);
@@ -1093,7 +1094,7 @@ function extractAutoRunDirectives(text, knownNames) {
  * @param agentDetector - The agent detector for resolving agent commands (optional)
  * @param readOnly - Optional flag indicating read-only mode
  */
-async function routeUserMessage(groupChatId, message, processManager, agentDetector, readOnly, images, routingRetry, _legacyLaunchRequest, permissionMode, messageId) {
+async function routeUserMessage(groupChatId, message, processManager, agentDetector, readOnly, images, routingRetry, _legacyLaunchRequest, permissionMode, messageId, directRequest) {
     const requestedMode = resolveGroupChatMode(readOnly, permissionMode);
     readOnly = requestedMode === 'readonly';
     const signal = (0, group_chat_moderator_1.getModeratorSignal)(groupChatId);
@@ -1120,7 +1121,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
     // Auto-add participants mentioned by the user if they match available sessions.
     // A routing retry reuses the already-resolved participant set and must not
     // reinterpret its correction prompt as a new user turn.
-    if (!routingRetry && processManager && agentDetector && getSessionsCallback) {
+    if (!directRequest && !group_chat_storage_1.isDirectRoom(chat) && !routingRetry && processManager && agentDetector && getSessionsCallback) {
         const sessions = getSessionsCallback();
         await backfillParticipantSourceIds(groupChatId, chat, sessions);
         chat = (await (0, group_chat_storage_1.loadGroupChat)(groupChatId)) ?? chat;
@@ -1193,7 +1194,7 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
         groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, userMessage);
         setRoomTurnId(groupChatId, messageId || `room:${groupChatId}:${Date.now()}`);
         // Without the agent list every non-participant would read as unmatched.
-        if (getSessionsCallback) {
+        if (!group_chat_storage_1.isDirectRoom(chat) && getSessionsCallback) {
             await warnAboutUnmatchedMentions(groupChatId, chat.logPath, message, mentionableNames(chat.participants, getSessionsCallback()), 'user');
         }
         // Record the prompt itself in history. Every other entry is something an
@@ -1208,6 +1209,10 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
             type: 'user',
             fullResponse: message,
         });
+    }
+    if (group_chat_storage_1.isDirectRoom(chat)) {
+        signal?.throwIfAborted();
+        return dispatchDirectTurn(chat, message, processManager, agentDetector, requestedMode, signal, savedImageFilenames, directRequest);
     }
     if (!routingRetry) {
         const explicitParticipantNames = extractMentions(message, chat.participants, getSessionsCallback?.() ?? []);
@@ -1665,6 +1670,274 @@ function queueDelegationUntilAgentIsFree(opts) {
  * @param agentDetector - The agent detector for resolving agent commands (optional)
  * @param readOnly - Optional flag indicating read-only mode (propagates to participants)
  */
+function directPrompt(scope, name, room, history, request, readOnlyNote) {
+    return roomScopeTemplate([
+        '你是群聊「{{ROOM}}」中的成员 {{NAME}}。本轮由用户直接发起，请直接向用户回复。',
+        '你可以在确实需要其他成员跟进时 @ 对方。Maestro 会先征求用户同意。',
+        '{{ADDITIONAL_DIRECTORIES}}', '{{READ_ONLY}}', '最近的群聊记录', '{{HISTORY}}', '本轮任务', '{{REQUEST}}',
+    ].join('\n\n'), scope, {ROOM:room, NAME:name, HISTORY:history, REQUEST:request, READ_ONLY:readOnlyNote});
+}
+
+function directRecipients(chat, message) {
+    // Treat email addresses and scoped package names as ordinary text. Use the
+    // room's normal resolver for renamed members, multiword names and GUIDs.
+    const text = message.replace(/[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|@[\w.-]+\/[\w./-]+/g, ' ')
+        .replace(/[，。、；！？：,;!?]/gu,' ');
+    const sessions = (getSessionsCallback?.() ?? []).filter(s => chat.participants.some(p => p.sourceSessionId === s.id));
+    const known = mentionableNames(chat.participants,sessions);
+    const names = extractMentions(text,chat.participants,sessions);
+    const unknown = group_chat_types_1.findUnmatchedMentions(text,known);
+    return {names, unknown, addressed:!!(names.length || unknown.length || group_chat_types_1.extractAllMentions(text,known).length)};
+}
+
+function makeDirectInvitation(chat, author, message) {
+    if (!group_chat_storage_1.isDirectRoom(chat)) return {};
+    const {names} = directRecipients(chat,message);
+    const targets = chat.participants.filter(p => p.sessionId !== author.sessionId && names.includes(p.name))
+        .map(({sessionId,name}) => ({sessionId,name}));
+    if (!targets.length) return {};
+    return {messageId:'invite:'+crypto.randomUUID(), permissionMode:groupChatTurnModes.get(chat.id) || 'readonly',
+        invitation:{since:chat.directModeSince, targets}};
+}
+
+async function dispatchDirectTurn(chat, message, processManager, agentDetector, turnMode, signal, files, continuation) {
+    const groupChatId = chat.id;
+    const {names, unknown, addressed} = directRecipients(chat,message);
+    const recipients = continuation?.names ?? (addressed ? names : chat.participants.map(p=>p.name));
+    if (!continuation && unknown.length) {
+        await announceToChat(groupChatId,chat.logPath,'群内没有匹配的成员：'+unknown.map(n=>'@'+n).join('、')+'。');
+    }
+    if (!recipients.length) {
+        if (!unknown.length) await announceToChat(groupChatId,chat.logPath,chat.participants.length ?
+            '没有匹配到群内成员。请从 @ 列表选取成员再发言。' : '本群还没有成员。请在群聊成员面板添加智能体后重新发送。');
+        settleGroupChatToIdle(groupChatId);
+        return;
+    }
+    if (!processManager || !agentDetector) throw new Error('成员进程服务尚未就绪。');
+    const attachmentText = files?.length ? '\n\n本轮附件\n'+files.map(f=>path.join(chat.imagesDir,f)).join('\n') : '';
+    const participantsToRespond = new Set(), busyQueuedParticipants = [];
+    // Keep the room busy until every launch has either registered or failed,
+    // including when one participant answers before its peers finish starting.
+    const enrolling = '\u0000direct-dispatch';
+    signal?.throwIfAborted();
+    trackPendingParticipant(groupChatId,participantsToRespond,enrolling);
+    power_manager_1.powerManager.addBlockReason('groupchat:'+groupChatId);
+    groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId,'agent-working');
+    try {
+        await dispatchRoomMembers({groupChatId,updatedChat:chat,mentionsToSpawn:recipients,
+            message:(continuation?.request ?? message)+attachmentText,processManager,agentDetector,turnMode,signal,
+            participantsToRespond,busyQueuedParticipants,direct:true});
+        if (!signal?.aborted) await reportQueuedForBusyAgents(groupChatId,chat.logPath,busyQueuedParticipants);
+    } finally {
+        if (!signal?.aborted) markParticipantResponded(groupChatId,enrolling,false);
+    }
+}
+
+async function dispatchRoomMembers({groupChatId, updatedChat, mentionsToSpawn, message, processManager, agentDetector, turnMode, signal, participantsToRespond, busyQueuedParticipants, direct = false}) {
+    const readOnly = turnMode === "readonly";
+
+    if (processManager && agentDetector && mentionsToSpawn.length > 0) {
+        // Captured once: TypeScript does not carry the narrowing above into the
+        // delivery closure below, and that closure may also run long after this
+        // turn returns, when a queued delegation's agent finally frees up.
+        const activeProcessManager = processManager;
+        const activeAgentDetector = agentDetector;
+        logger_1.logger.debug(`[GroupChat:Debug] ========== SPAWNING PARTICIPANT AGENTS ==========`);
+        logger_1.logger.debug(`[GroupChat:Debug] Will spawn ${mentionsToSpawn.length} participant agent(s)`);
+        // Get available sessions for cwd lookup
+        const sessions = getSessionsCallback?.() || [];
+        // Get chat history for context
+        const chatHistory = await (0, group_chat_log_1.readLog)(updatedChat.logPath);
+        const historyContext = updatedChat.contextCheckpoint ? require("./context-compaction").history(updatedChat.contextCheckpoint, chatHistory) : sanitizeRoomHistoryForPrompt(chatHistory)
+            .slice(-15)
+            .map((m) => `[${m.from}]: ${m.content.substring(0, 500)}${m.content.length > 500 ? '...' : ''}`)
+            .join('\n');
+        // One participant's delegation, from agent resolution through spawn. Lives
+        // as a closure so a delegation held back by a busy agent can be replayed
+        // verbatim later, once that agent frees up, without re-deriving the whole
+        // turn's context. Returns whether the participant was actually started.
+        const deliverToParticipant = async (participant, matchingSession, cwd) => {
+            const participantName = participant.name;
+            // Declared outside the try so the catch can key its failure notice to
+            // this attempt. The const inside the try is block-scoped and would be
+            // invisible there.
+            let attemptedSessionId = '';
+            try {
+                // Resolve agent configuration
+                const agent = await activeAgentDetector.getAgent(participant.agentId);
+                logger_1.logger.debug(`[GroupChat:Debug] Agent resolved: ${agent?.command || 'null'}, available: ${agent?.available ?? false}`);
+                if (!agent || !agent.available) {
+                    logger_1.logger.error(`[GroupChat:Debug] ERROR: Agent '${participant.agentId}' not available for ${participantName}`);
+                    throw new Error('智能体程序不可用：' + participant.agentId);
+                }
+                // Build the prompt with context for this participant
+                // Uses template from src/prompts/group-chat-participant-request.md
+                const readOnlyNote = readOnly
+                    ? '\n\n**READ-ONLY MODE:** Do not make any file changes. Only analyze, review, or provide information.'
+                    : '';
+                const readOnlyLabel = readOnly ? ' (READ-ONLY MODE)' : '';
+                const readOnlyInstruction = readOnly
+                    ? ' Remember: READ-ONLY mode is active, do not modify any files.'
+                    : ' If you need to perform any actions, do so and report your findings.';
+                // Get the group chat folder path for file access permissions
+                const groupChatFolder = '(Maestro-managed chat records; access is subject to the host policy)';
+                // When the agent's prior session is being resumed (e.g. Copilot's
+                // `--resume=<id>`), it already has the full identity/role preamble
+                // from the first turn - re-sending it on every moderator turn just
+                // burns tokens and confuses the model. Use the slim continuation
+                // template in that case; full template only on the first turn or
+                // when the agent doesn't support resume.
+                const resumeId = updatedChat.contextCheckpoint ? undefined : participant.agentSessionId;
+                const isResume = Boolean(resumeId && agent.resumeArgs);
+                const promptTemplateId = isResume
+                    ? 'group-chat-participant-continuation'
+                    : 'group-chat-participant-request';
+                const participantInstructions = scope => direct ? directPrompt(scope, participantName, updatedChat.name, historyContext, message, readOnlyNote) : roomScopeTemplate((0, prompt_manager_1.getPrompt)(promptTemplateId), scope, {
+                    PARTICIPANT_NAME: participantName, GROUP_CHAT_NAME: updatedChat.name, READ_ONLY_NOTE: readOnlyNote,
+                    GROUP_CHAT_FOLDER: groupChatFolder, HISTORY_CONTEXT: historyContext, READ_ONLY_LABEL: readOnlyLabel,
+                    MESSAGE: message, READ_ONLY_INSTRUCTION: readOnlyInstruction,
+                });
+                // Create a unique session ID for this batch process
+                const sessionId = `group-chat-${groupChatId}-participant-${participantName}-${Date.now()}`;
+                attemptedSessionId = sessionId;
+                logger_1.logger.debug(`[GroupChat:Debug] Generated session ID: ${sessionId}`);
+                const agentConfigValues = getAgentConfigCallback?.(participant.agentId) || {};
+                // Emit participant state change to show this participant is working
+                groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'working');
+                logger_1.logger.debug(`[GroupChat:Debug] Emitted participant state: working`);
+                // Log spawn details for debugging
+                const spawnCommand = await participantBinary(agent, matchingSession);
+                const spawnResult = await spawnRoomAgent(groupChatId, participant, matchingSession, {
+                    grantSessionId: grantSessionForRoom(groupChatId, participant),
+                    signal,
+                    sessionId,
+                    agentId: participant.agentId,
+                    agentSessionId: resumeId,
+                    agent,
+                    command: spawnCommand,
+                    cwd,
+                    buildPrompt: participantInstructions, freshContext: Boolean(updatedChat.contextCheckpoint),
+                    agentConfigValues,
+                    sshRemoteConfig: matchingSession?.sshRemoteConfig,
+                    tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(matchingSession, {
+                        sshEnabled: !!matchingSession?.sshRemoteConfig?.enabled,
+                    }),
+                    maestroPPath: matchingSession?.maestroPPath,
+                    sshStore,
+                    processManager: activeProcessManager,
+                    permissionMode: turnMode,
+                    workspacePath: updatedChat.workspacePath,
+                    debugLabel: `participant: ${participantName}`,
+                    // A participant runs in its own agent's cwd (the home-dir fallback is not),
+                    // so a TUI participant may accept claude's folder-trust prompt there (#1872).
+                    acceptWorkspaceTrust: (0, claudeSpawnCore_1.isAgentOwnWorkingDirectory)(cwd, matchingSession),
+                    // Match maestro-p's idle budget to the participant supervising timeout
+                    // so a still-working participant isn't killed at maestro-p's 300s default.
+                    maxWaitSeconds: Math.ceil(PARTICIPANT_RESPONSE_TIMEOUT_MS / 1000),
+                });
+                logger_1.logger.debug(`[GroupChat:Debug] Spawn result for ${participantName}: ${JSON.stringify(spawnResult)}`);
+                logger_1.logger.debug(`[GroupChat:Debug] promptArgs: ${agent.promptArgs ? 'defined' : 'undefined'}`);
+                logger_1.logger.debug(`[GroupChat:Debug] noPromptSeparator: ${agent.noPromptSeparator ?? false}`);
+                if (direct && signal?.aborted) {
+                    const child = activeProcessManager.get?.(sessionId);
+                    if (child) child.interrupted = true;
+                    activeProcessManager.kill(sessionId);
+                    return false;
+                }
+                (0, group_chat_agent_1.setActiveParticipantSession)(groupChatId, participantName, sessionId);
+                // Register this participant in the global pending map IMMEDIATELY after spawn.
+                // This prevents a race condition where the process exits before the post-loop
+                // registration (the exit listener would call markParticipantResponded which checks
+                // this map - if the participant isn't registered yet, synthesis never triggers).
+                trackPendingParticipant(groupChatId, participantsToRespond, participantName);
+                setParticipantResponseTimeout(groupChatId, participantName, activeProcessManager, activeAgentDetector);
+                // Emit 'agent-working' on first spawn so sidebar and chat indicators update immediately
+                if (participantsToRespond.size === 1) {
+                    groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId, 'agent-working');
+                    logger_1.logger.debug(`[GroupChat:Debug] Emitted state change: agent-working`);
+                }
+                logger_1.logger.debug(`[GroupChat:Debug] Spawned batch process for participant @${participantName} (session ${sessionId}, readOnly=${readOnly ?? false})`);
+                return true;
+            }
+            catch (error) {
+                if (signal?.aborted)
+                    return false;
+                logger_1.logger.error(`Failed to spawn participant ${participantName}`, LOG_CONTEXT, {
+                    error,
+                    groupChatId,
+                });
+                (0, sentry_1.captureException)(error, {
+                    operation: 'groupChat:spawnParticipant',
+                    participantName,
+                    groupChatId,
+                });
+                const reason = error instanceof Error ? error.message : String(error);
+                groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'idle');
+                await postRoomNotice(groupChatId, {
+                    kind: 'participant-spawn-failed',
+                    turnId: attemptedSessionId || `room:${groupChatId}:participant-spawn:${participantName}`,
+                    terminal: true,
+                    content: '⚠️ @' + participantName + ' 本轮没有派发：' + reason + '。其他参与者不受影响。',
+                }, { emitMessage: emitRoomMessage }).catch(() => { });
+                await recordGroupChatHistory(groupChatId, {
+                    timestamp: Date.now(),
+                    summary: participantName + ' 未派发：' + reason,
+                    participantName,
+                    participantColor: participant.color || '#808080',
+                    type: 'error',
+                });
+                // Continue with other participants even if one fails
+                return false;
+            }
+        };
+        const deliver = async participantName => {
+            if (signal?.aborted)
+                return;
+            logger_1.logger.debug(`[GroupChat:Debug] --- Spawning participant: @${participantName} ---`);
+            // Find the participant info
+            const participant = updatedChat.participants.find((p) => p.name === participantName);
+            if (!participant) {
+                console.warn(`[GroupChat:Debug] Participant ${participantName} not found in chat - skipping`);
+                return;
+            }
+            logger_1.logger.debug(`[GroupChat:Debug] Participant agent ID: ${participant.agentId}`);
+            // Find matching session to get cwd
+            const matchingSession = (0, group_chat_types_1.findParticipantSourceAgent)(participant, sessions);
+            const cwd = groupWorkingDirectory(updatedChat, matchingSession);
+            logger_1.logger.debug(`[GroupChat:Debug] CWD for participant: ${cwd}`);
+            // Rather than run a second process in a working directory the user's own
+            // conversation is already writing to, hold the handoff and deliver it
+            // when that agent finishes.
+            if (isDelegationBlockedByBusyAgent(updatedChat, matchingSession)) {
+                logger_1.logger.info(`Queuing delegation to busy agent @${participantName}`, LOG_CONTEXT, {
+                    groupChatId,
+                });
+                busyQueuedParticipants.push(participantName);
+                queueDelegationUntilAgentIsFree({
+                    groupChatId,
+                    logPath: updatedChat.logPath,
+                    participantName,
+                    sessionId: matchingSession?.id,
+                    participantsToRespond,
+                    processManager,
+                    agentDetector,
+                    deliver: async (freedSession) => {
+                        const current = (await (0, group_chat_storage_1.loadGroupChat)(groupChatId))?.participants.find((member) => member.sessionId === participant.sessionId);
+                        if (!current)
+                            return false;
+                        return deliverToParticipant(current, freedSession ?? matchingSession, groupWorkingDirectory(updatedChat, freedSession ?? matchingSession));
+                    },
+                });
+                return;
+            }
+            await deliverToParticipant(participant, matchingSession, cwd);
+        };
+        if (direct) await Promise.all(mentionsToSpawn.map(deliver));
+        else for (const name of mentionsToSpawn) await deliver(name);
+        logger_1.logger.debug(`[GroupChat:Debug] =================================================`);
+    }
+}
+
 async function routeModeratorResponse(groupChatId, message, processManager, agentDetector, readOnly) {
     const turnMode = typeof readOnly === 'string' ? resolveGroupChatMode(readOnly)
         : await currentTurnMode(groupChatId, readOnly);
@@ -1686,6 +1959,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         return;
     }
     logger_1.logger.debug(`[GroupChat:Debug] Chat loaded: "${chat.name}"`);
+    if (group_chat_storage_1.isDirectRoom(chat)) return;
     // Strip internal !autorun directives from the message before logging/display.
     // These are machine-to-machine commands; storing them in the chat log causes
     // the synthesis moderator to see them in history and potentially re-trigger them.
@@ -1944,200 +2218,8 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         }
         logger_1.logger.debug(`[GroupChat:Debug] =================================================`);
     }
-    // Spawn batch processes for each mentioned participant (exclude autorun participants)
     const mentionsToSpawn = mentions.filter((name) => !autoRunParticipantNames.has(name));
-    if (processManager && agentDetector && mentionsToSpawn.length > 0) {
-        // Captured once: TypeScript does not carry the narrowing above into the
-        // delivery closure below, and that closure may also run long after this
-        // turn returns, when a queued delegation's agent finally frees up.
-        const activeProcessManager = processManager;
-        const activeAgentDetector = agentDetector;
-        logger_1.logger.debug(`[GroupChat:Debug] ========== SPAWNING PARTICIPANT AGENTS ==========`);
-        logger_1.logger.debug(`[GroupChat:Debug] Will spawn ${mentionsToSpawn.length} participant agent(s)`);
-        // Get available sessions for cwd lookup
-        const sessions = getSessionsCallback?.() || [];
-        // Get chat history for context
-        const chatHistory = await (0, group_chat_log_1.readLog)(updatedChat.logPath);
-        const historyContext = updatedChat.contextCheckpoint ? require("./context-compaction").history(updatedChat.contextCheckpoint, chatHistory) : sanitizeRoomHistoryForPrompt(chatHistory)
-            .slice(-15)
-            .map((m) => `[${m.from}]: ${m.content.substring(0, 500)}${m.content.length > 500 ? '...' : ''}`)
-            .join('\n');
-        // One participant's delegation, from agent resolution through spawn. Lives
-        // as a closure so a delegation held back by a busy agent can be replayed
-        // verbatim later, once that agent frees up, without re-deriving the whole
-        // turn's context. Returns whether the participant was actually started.
-        const deliverToParticipant = async (participant, matchingSession, cwd) => {
-            const participantName = participant.name;
-            // Declared outside the try so the catch can key its failure notice to
-            // this attempt. The const inside the try is block-scoped and would be
-            // invisible there.
-            let attemptedSessionId = '';
-            try {
-                // Resolve agent configuration
-                const agent = await activeAgentDetector.getAgent(participant.agentId);
-                logger_1.logger.debug(`[GroupChat:Debug] Agent resolved: ${agent?.command || 'null'}, available: ${agent?.available ?? false}`);
-                if (!agent || !agent.available) {
-                    logger_1.logger.error(`[GroupChat:Debug] ERROR: Agent '${participant.agentId}' not available for ${participantName}`);
-                    throw new Error('智能体程序不可用：' + participant.agentId);
-                }
-                // Build the prompt with context for this participant
-                // Uses template from src/prompts/group-chat-participant-request.md
-                const readOnlyNote = readOnly
-                    ? '\n\n**READ-ONLY MODE:** Do not make any file changes. Only analyze, review, or provide information.'
-                    : '';
-                const readOnlyLabel = readOnly ? ' (READ-ONLY MODE)' : '';
-                const readOnlyInstruction = readOnly
-                    ? ' Remember: READ-ONLY mode is active, do not modify any files.'
-                    : ' If you need to perform any actions, do so and report your findings.';
-                // Get the group chat folder path for file access permissions
-                const groupChatFolder = '(Maestro-managed chat records; access is subject to the host policy)';
-                // When the agent's prior session is being resumed (e.g. Copilot's
-                // `--resume=<id>`), it already has the full identity/role preamble
-                // from the first turn - re-sending it on every moderator turn just
-                // burns tokens and confuses the model. Use the slim continuation
-                // template in that case; full template only on the first turn or
-                // when the agent doesn't support resume.
-                const resumeId = updatedChat.contextCheckpoint ? undefined : participant.agentSessionId;
-                const isResume = Boolean(resumeId && agent.resumeArgs);
-                const promptTemplateId = isResume
-                    ? 'group-chat-participant-continuation'
-                    : 'group-chat-participant-request';
-                const participantInstructions = scope => roomScopeTemplate((0, prompt_manager_1.getPrompt)(promptTemplateId), scope, {
-                    PARTICIPANT_NAME: participantName, GROUP_CHAT_NAME: updatedChat.name, READ_ONLY_NOTE: readOnlyNote,
-                    GROUP_CHAT_FOLDER: groupChatFolder, HISTORY_CONTEXT: historyContext, READ_ONLY_LABEL: readOnlyLabel,
-                    MESSAGE: message, READ_ONLY_INSTRUCTION: readOnlyInstruction,
-                });
-                // Create a unique session ID for this batch process
-                const sessionId = `group-chat-${groupChatId}-participant-${participantName}-${Date.now()}`;
-                attemptedSessionId = sessionId;
-                logger_1.logger.debug(`[GroupChat:Debug] Generated session ID: ${sessionId}`);
-                const agentConfigValues = getAgentConfigCallback?.(participant.agentId) || {};
-                // Emit participant state change to show this participant is working
-                groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'working');
-                logger_1.logger.debug(`[GroupChat:Debug] Emitted participant state: working`);
-                // Log spawn details for debugging
-                const spawnCommand = await participantBinary(agent, matchingSession);
-                const spawnResult = await spawnRoomAgent(groupChatId, participant, matchingSession, {
-                    grantSessionId: grantSessionForRoom(groupChatId, participant),
-                    signal,
-                    sessionId,
-                    agentId: participant.agentId,
-                    agentSessionId: resumeId,
-                    agent,
-                    command: spawnCommand,
-                    cwd,
-                    buildPrompt: participantInstructions, freshContext: Boolean(updatedChat.contextCheckpoint),
-                    agentConfigValues,
-                    sshRemoteConfig: matchingSession?.sshRemoteConfig,
-                    tokenMode: (0, claudeTokenMode_1.getClaudeTokenMode)(matchingSession, {
-                        sshEnabled: !!matchingSession?.sshRemoteConfig?.enabled,
-                    }),
-                    maestroPPath: matchingSession?.maestroPPath,
-                    sshStore,
-                    processManager: activeProcessManager,
-                    permissionMode: turnMode,
-                    workspacePath: updatedChat.workspacePath,
-                    debugLabel: `participant: ${participantName}`,
-                    // A participant runs in its own agent's cwd (the home-dir fallback is not),
-                    // so a TUI participant may accept claude's folder-trust prompt there (#1872).
-                    acceptWorkspaceTrust: (0, claudeSpawnCore_1.isAgentOwnWorkingDirectory)(cwd, matchingSession),
-                    // Match maestro-p's idle budget to the participant supervising timeout
-                    // so a still-working participant isn't killed at maestro-p's 300s default.
-                    maxWaitSeconds: Math.ceil(PARTICIPANT_RESPONSE_TIMEOUT_MS / 1000),
-                });
-                logger_1.logger.debug(`[GroupChat:Debug] Spawn result for ${participantName}: ${JSON.stringify(spawnResult)}`);
-                logger_1.logger.debug(`[GroupChat:Debug] promptArgs: ${agent.promptArgs ? 'defined' : 'undefined'}`);
-                logger_1.logger.debug(`[GroupChat:Debug] noPromptSeparator: ${agent.noPromptSeparator ?? false}`);
-                (0, group_chat_agent_1.setActiveParticipantSession)(groupChatId, participantName, sessionId);
-                // Register this participant in the global pending map IMMEDIATELY after spawn.
-                // This prevents a race condition where the process exits before the post-loop
-                // registration (the exit listener would call markParticipantResponded which checks
-                // this map - if the participant isn't registered yet, synthesis never triggers).
-                trackPendingParticipant(groupChatId, participantsToRespond, participantName);
-                setParticipantResponseTimeout(groupChatId, participantName, activeProcessManager, activeAgentDetector);
-                // Emit 'agent-working' on first spawn so sidebar and chat indicators update immediately
-                if (participantsToRespond.size === 1) {
-                    groupChat_1.groupChatEmitters.emitStateChange?.(groupChatId, 'agent-working');
-                    logger_1.logger.debug(`[GroupChat:Debug] Emitted state change: agent-working`);
-                }
-                logger_1.logger.debug(`[GroupChat:Debug] Spawned batch process for participant @${participantName} (session ${sessionId}, readOnly=${readOnly ?? false})`);
-                return true;
-            }
-            catch (error) {
-                if (signal?.aborted)
-                    return false;
-                logger_1.logger.error(`Failed to spawn participant ${participantName}`, LOG_CONTEXT, {
-                    error,
-                    groupChatId,
-                });
-                (0, sentry_1.captureException)(error, {
-                    operation: 'groupChat:spawnParticipant',
-                    participantName,
-                    groupChatId,
-                });
-                const reason = error instanceof Error ? error.message : String(error);
-                groupChat_1.groupChatEmitters.emitParticipantState?.(groupChatId, participantName, 'idle');
-                await postRoomNotice(groupChatId, {
-                    kind: 'participant-spawn-failed',
-                    turnId: attemptedSessionId || `room:${groupChatId}:participant-spawn:${participantName}`,
-                    terminal: true,
-                    content: '⚠️ @' + participantName + ' 本轮没有派发：' + reason + '。其他参与者不受影响。',
-                }, { emitMessage: emitRoomMessage }).catch(() => { });
-                await recordGroupChatHistory(groupChatId, {
-                    timestamp: Date.now(),
-                    summary: participantName + ' 未派发：' + reason,
-                    participantName,
-                    participantColor: participant.color || '#808080',
-                    type: 'error',
-                });
-                // Continue with other participants even if one fails
-                return false;
-            }
-        };
-        for (const participantName of mentionsToSpawn) {
-            if (signal?.aborted)
-                return;
-            logger_1.logger.debug(`[GroupChat:Debug] --- Spawning participant: @${participantName} ---`);
-            // Find the participant info
-            const participant = updatedChat.participants.find((p) => p.name === participantName);
-            if (!participant) {
-                console.warn(`[GroupChat:Debug] Participant ${participantName} not found in chat - skipping`);
-                continue;
-            }
-            logger_1.logger.debug(`[GroupChat:Debug] Participant agent ID: ${participant.agentId}`);
-            // Find matching session to get cwd
-            const matchingSession = (0, group_chat_types_1.findParticipantSourceAgent)(participant, sessions);
-            const cwd = groupWorkingDirectory(updatedChat, matchingSession);
-            logger_1.logger.debug(`[GroupChat:Debug] CWD for participant: ${cwd}`);
-            // Rather than run a second process in a working directory the user's own
-            // conversation is already writing to, hold the handoff and deliver it
-            // when that agent finishes.
-            if (isDelegationBlockedByBusyAgent(updatedChat, matchingSession)) {
-                logger_1.logger.info(`Queuing delegation to busy agent @${participantName}`, LOG_CONTEXT, {
-                    groupChatId,
-                });
-                busyQueuedParticipants.push(participantName);
-                queueDelegationUntilAgentIsFree({
-                    groupChatId,
-                    logPath: updatedChat.logPath,
-                    participantName,
-                    sessionId: matchingSession?.id,
-                    participantsToRespond,
-                    processManager,
-                    agentDetector,
-                    deliver: async (freedSession) => {
-                        const current = (await (0, group_chat_storage_1.loadGroupChat)(groupChatId))?.participants.find((member) => member.sessionId === participant.sessionId);
-                        if (!current)
-                            return false;
-                        return deliverToParticipant(current, freedSession ?? matchingSession, groupWorkingDirectory(updatedChat, freedSession ?? matchingSession));
-                    },
-                });
-                continue;
-            }
-            await deliverToParticipant(participant, matchingSession, cwd);
-        }
-        logger_1.logger.debug(`[GroupChat:Debug] =================================================`);
-    }
+    await dispatchRoomMembers({groupChatId, updatedChat, mentionsToSpawn, message, processManager, agentDetector, turnMode, signal, participantsToRespond, busyQueuedParticipants});
     // Tell the chat about anything that is waiting on a busy agent. Done before
     // the lifecycle cleanup below so the note lands in the log ahead of the turn
     // settling, whether or not any other participant was engaged.
@@ -2224,11 +2306,12 @@ async function routeAgentResponse(groupChatId, participantName, message, _proces
     }
     logger_1.logger.debug(`[GroupChat:Debug] Participant verified: ${participantName} (agent: ${participant.agentId})`);
     // Log the message as coming from the participant
-    await (0, group_chat_log_1.appendToLog)(chat.logPath, participantName, message);
+    const invitation = makeDirectInvitation(chat, participant, message);
+    const timestamp = await (0, group_chat_log_1.appendToLog)(chat.logPath, participantName, message, false, undefined, invitation);
     logger_1.logger.debug(`[GroupChat:Debug] Message appended to log`);
     // Emit message event to renderer so it shows immediately
     const agentMessage = {
-        timestamp: new Date().toISOString(),
+        timestamp, ...invitation,
         from: participantName,
         content: message,
     };
@@ -2288,7 +2371,7 @@ async function spawnModeratorSynthesis(groupChatId, processManager, agentDetecto
     const signal = (0, group_chat_moderator_1.getModeratorSignal)(groupChatId);
     logger_1.logger.debug(`[GroupChat:Debug] ========== SPAWN MODERATOR SYNTHESIS ==========`);
     logger_1.logger.debug(`[GroupChat:Debug] Group Chat ID: ${groupChatId}`);
-    logger_1.logger.debug(`[GroupChat:Debug] All participants have responded, starting synthesis round...`);
+    if (group_chat_moderator_1.isDirectRoomActive(groupChatId)) { settleGroupChatToIdle(groupChatId); return; }
     const chat = await (0, group_chat_storage_1.loadGroupChat)(groupChatId);
     if (signal?.aborted)
         return;
@@ -2506,7 +2589,7 @@ async function respawnParticipantWithRecovery(groupChatId, participantName, proc
         : ' If you need to perform any actions, do so and report your findings.';
     const groupChatFolder = '(Maestro-managed chat records; access is subject to the host policy)';
     // Build the recovery prompt - includes standard prompt plus recovery context
-    const basePrompt = scope => roomScopeTemplate((0, prompt_manager_1.getPrompt)('group-chat-participant-request'), scope, {
+    const basePrompt = scope => group_chat_storage_1.isDirectRoom(chat) ? directPrompt(scope, participantName, chat.name, historyContext, '请依据恢复的上下文继续处理本轮用户消息。', readOnlyNote) : roomScopeTemplate((0, prompt_manager_1.getPrompt)('group-chat-participant-request'), scope, {
         PARTICIPANT_NAME: participantName, GROUP_CHAT_NAME: chat.name, READ_ONLY_NOTE: readOnlyNote,
         GROUP_CHAT_FOLDER: groupChatFolder, HISTORY_CONTEXT: historyContext, READ_ONLY_LABEL: readOnlyLabel,
         MESSAGE: 'Please continue from where you left off based on the recovery context below.', READ_ONLY_INSTRUCTION: readOnlyInstruction,

@@ -234,7 +234,7 @@ exports.AGENT_CAPABILITIES = {
         supportsContextMerge: true, // Context can be delivered through the prompt
         supportsContextExport: false, // Requires session storage
         supportsWizard: false, // Structured-output wizard flow unverified against a live CLI
-        supportsGroupChatModeration: false, // Unverified
+        supportsGroupChatModeration: true,
         usesJsonLineOutput: true, // stream-json is newline-delimited JSON
         usesCombinedContextWindow: false, // Gemini reports input and output separately
         supportsAppendSystemPrompt: false,

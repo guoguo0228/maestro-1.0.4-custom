@@ -333,8 +333,16 @@ function registerGroupChatHandlers(deps) {
         }
         // Check if moderator agent changed - if so, we need to restart it
         const moderatorChanged = updates.moderatorAgentId && updates.moderatorAgentId !== chat.moderatorAgentId;
-        // Kill existing moderator if agent is changing
-        if (moderatorChanged && !areGroupChatProviderProcessesDisabled()) {
+        const resetDiscussion = moderatorChanged && (chat.moderatorAgentId === 'none' || updates.moderatorAgentId === 'none');
+        const nextMode = updates.discussionMode === undefined ? (resetDiscussion ? false : chat.discussionMode) : updates.discussionMode === true;
+        const directChanged = group_chat_storage_1.isDirectRoom(chat) !== group_chat_storage_1.isDirectRoom({...chat, ...updates, discussionMode:nextMode});
+        if ((directChanged || moderatorChanged) && (group_chat_storage_1.isDirectRoom(chat) || directChanged)) {
+            const queue = await group_chat_queue_1.getQueue(id);
+            if ((lastModeratorState.get(id) ?? 'idle') !== 'idle' || queue.items.length)
+                throw new Error('请等当前回复和排队消息处理完毕，或清空队列后再切换模式。');
+        }
+        // Release the previous room lifetime on mode changes.
+        if ((moderatorChanged || directChanged) && !areGroupChatProviderProcessesDisabled()) {
             const processManager = getProcessManager();
             await (0, group_chat_moderator_1.killModerator)(id, processManager ?? undefined);
         }
@@ -347,6 +355,7 @@ function registerGroupChatHandlers(deps) {
         const updated = await (0, group_chat_storage_1.updateGroupChat)(id, {
             ...(updates.name !== undefined ? { name: updates.name } : {}),
             ...(updates.moderatorAgentId !== undefined ? { moderatorAgentId: updates.moderatorAgentId } : {}),
+            ...(updates.discussionMode !== undefined || resetDiscussion ? {discussionMode:nextMode} : {}),
             ...('moderatorConfig' in updates ? { moderatorConfig: updates.moderatorConfig } : {}),
             ...(updates.workspacePath !== undefined ? { workspacePath: updates.workspacePath } : {}),
             ...(directEdits !== undefined ? { allowModeratorDirectEdits: directEdits } : {}),
@@ -357,8 +366,8 @@ function registerGroupChatHandlers(deps) {
                 ? { requireIdleParticipants: updates.requireIdleParticipants }
                 : {}),
         });
-        // Restart moderator if agent changed
-        if (moderatorChanged && !areGroupChatProviderProcessesDisabled()) {
+        // Initialize the appropriate room lifetime.
+        if ((moderatorChanged || directChanged) && !areGroupChatProviderProcessesDisabled()) {
             const processManager = getProcessManager();
             if (processManager) {
                 logger_1.logger.info(`Restarting moderator for group chat: ${id} with new agent: ${updates.moderatorAgentId}`, LOG_CONTEXT);
@@ -487,6 +496,8 @@ function registerGroupChatHandlers(deps) {
             throw Object.assign(new Error(!chat ? 'Group chat not found: ' + id : '群聊进程服务尚未就绪。'), {code:'GROUP_CHAT_UNAVAILABLE'});
         logger_1.logger.info(`[GroupChat:Debug] Process manager available: ${!!processManager}`);
         logger_1.logger.info(`[GroupChat:Debug] Agent detector available: ${!!agentDetector}`);
+        if (group_chat_storage_1.isDirectRoom(chat) && (lastModeratorState.get(id) ?? 'idle') !== 'idle')
+            throw new Error('成员正在回复，请将新消息加入队列。');
         try {
             // Auto-restart moderator if it exited (e.g., after completing a turn)
             if (!(0, group_chat_moderator_1.isModeratorActive)(id) && processManager) {
@@ -511,7 +522,7 @@ function registerGroupChatHandlers(deps) {
                 kind: 'moderator-spawn-failed',
                 turnId: stableMessageId,
                 terminal: true,
-                content: '❌ 主持人本轮没有启动：' +
+                content: (group_chat_storage_1.isDirectRoom(chat) ? '本轮成员派发失败：' : '❌ 主持人本轮没有启动：') +
                     (error instanceof Error ? error.message : String(error)) +
                     '。未派发任何参与者任务。请稍后重试。',
             }, {
@@ -527,6 +538,42 @@ function registerGroupChatHandlers(deps) {
             readOnly: readOnly ?? false,
         });
     });
+electron_1.ipcMain.handle('groupChat:decideInvitation', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('decideInvitation'), async (id, key, accept, requestedMode) => {
+        membership.validateChatId(id);
+        if (typeof key !== 'string' || !/^invite:[\da-f-]{36}$/i.test(key) || typeof accept !== 'boolean') throw new Error('无效的接力邀请。');
+        return roomSetup.enqueue(id, async () => {
+            const chat = await group_chat_storage_1.loadGroupChat(id);
+            if (!chat || chat.archived || !group_chat_storage_1.isDirectRoom(chat)) throw new Error('本群当前未开启成员讨论。');
+            const log = await group_chat_log_1.readLog(chat.logPath);
+            const original = log.find(row=>row.messageId === key && row.invitation);
+            if (!original || original.invitation.since !== chat.directModeSince) throw new Error('邀请已过期。');
+            const decisionId = 'decision:'+key;
+            if (log.some(row=>row.messageId===decisionId)) return;
+            if (!accept) {
+                const content = '已跳过 '+original.from+' 的接力邀请。';
+                const timestamp = await group_chat_log_1.appendToLog(chat.logPath,'system',content,false,undefined,{messageId:decisionId});
+                exports.groupChatEmitters.emitMessage?.(id,{timestamp,from:'system',content,messageId:decisionId});
+                return;
+            }
+            assertGroupChatProviderProcessesEnabled();
+            if ((lastModeratorState.get(id) ?? 'idle') !== 'idle' || (await group_chat_queue_1.getQueue(id)).items.length)
+                throw new Error('请等当前回复和排队消息处理完毕后再继续。');
+            const targets = original.invitation.targets.map(t=>chat.participants.find(p=>p.sessionId===t.sessionId));
+            if (!targets.length || targets.some(t=>!t)) throw new Error('被邀请的成员已发生变化，请重新点名。');
+            const manager = getProcessManager(), detector = getAgentDetector();
+            if (!manager || !detector) throw new Error('群聊进程服务尚未就绪。');
+            // A click authorizes this one reply. It cannot raise the originating
+            // turn's permission or override a more restrictive current selector.
+            const levels = ['readonly','standard','full'];
+            const mode = levels[Math.max(0,Math.min(levels.indexOf(original.permissionMode),levels.indexOf(requestedMode)))];
+            if (!group_chat_moderator_1.isModeratorActive(id)) await group_chat_moderator_1.spawnModerator(chat,manager);
+            const names = targets.map(t=>t.name);
+            const message = '同意 '+original.from+' 的邀请，请 '+names.map(n=>'@'+n).join('、')+' 继续讨论。';
+            await group_chat_router_1.routeUserMessage(id,message,manager,detector,mode==='readonly',undefined,undefined,undefined,mode,decisionId,{
+                names,request:message+'\n\n'+original.from+' 的原回复\n'+original.content,
+            });
+        });
+    }));
     // Send a message to the moderator
     electron_1.ipcMain.handle('groupChat:sendToModerator', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('sendToModerator'), async (id, message, images, readOnly, launchRequest, permissionMode) => {
         return sendUserMessageToModerator(id, message, images, readOnly, permissionMode);
@@ -571,6 +618,13 @@ function registerGroupChatHandlers(deps) {
     electron_1.ipcMain.handle('groupChat:stopAll', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('stopAll'), async (id) => {
         const processManager = getProcessManager();
         logger_1.logger.info(`Stopping all activity in group chat: ${id}`, LOG_CONTEXT);
+        if (group_chat_moderator_1.isDirectRoomActive(id) && processManager) {
+            for (const name of group_chat_agent_1.getActiveParticipants(id)) {
+                const sessionId = group_chat_agent_1.getParticipantSessionId(id,name);
+                const child = processManager.get?.(sessionId);
+                if (child) child.interrupted = true;
+            }
+        }
         // Clear pending participant tracking so next round starts clean.
         // Without this, a subsequent user message would inherit the old pending Set
         // and trigger synthesis prematurely when those (now-dead) processes "respond".

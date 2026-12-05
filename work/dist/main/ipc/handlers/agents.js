@@ -1387,6 +1387,7 @@ function registerAgentsHandlers(deps) {
                     sessionsStore,
                     agentConfigsStore,
                     agentDetector,
+                    afterResetHome: codexHome,
                 }).catch((error) => {
                     logger_1.logger.warn('Post-reset Codex usage re-sample failed', LOG_CONTEXT, { error });
                 });

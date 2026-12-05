@@ -149,6 +149,12 @@ async function spawnModerator(chat, _processManager, _cwd = os.homedir()) {
     logger_1.logger.debug(`[GroupChat:Debug] Chat ID: ${chat.id}`);
     logger_1.logger.debug(`[GroupChat:Debug] Chat Name: ${chat.name}`);
     logger_1.logger.debug(`[GroupChat:Debug] Moderator Agent ID: ${chat.moderatorAgentId}`);
+    if (group_chat_storage_1.isDirectRoom(chat)) {
+        if (!activeModeratorSessions.has(chat.id)) {
+            activeModeratorSessions.set(chat.id, {direct:true, logPath:chat.logPath, lifetime:new AbortController(), batches:new Set()});
+        }
+        return '';
+    }
     // Generate a session ID prefix for this group chat's moderator
     // Each message will use this prefix with a timestamp suffix
     const sessionIdPrefix = `group-chat-${chat.id}-moderator`;
@@ -233,6 +239,7 @@ function getModeratorSessionId(groupChatId) {
  * @param groupChatId - The ID of the group chat
  * @returns True if a moderator is active
  */
+exports.isDirectRoomActive = id => activeModeratorSessions.get(id)?.direct === true;
 function isModeratorActive(groupChatId) {
     return activeModeratorSessions.has(groupChatId);
 }

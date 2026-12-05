@@ -271,3 +271,136 @@ async function getPlanUsageReport(now = Date.now()) {
             .sort(byKey),
     };
 }
+
+// The CLI's top-level "usage" is the cost of the command itself. Subscription
+// balances live under command.data.groups and are fractions remaining.
+function parseAntigravityGroups(reply) {
+    const groups = reply?.command?.data?.groups;
+    if (!Array.isArray(groups)) throw new Error('format');
+    return groups.map(group => {
+        if (!group || typeof group.name !== 'string' || !Array.isArray(group.buckets)) throw new Error('format');
+        return {
+            name: group.name,
+            buckets: group.buckets.map(bucket => {
+                if (!bucket || typeof bucket !== 'object') throw new Error('format');
+                const remaining = bucket.remaining_fraction;
+                const reset = typeof bucket.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
+                return {
+                    name: typeof bucket.name === 'string' ? bucket.name : '',
+                    window: typeof bucket.window === 'string' ? bucket.window : '',
+                    remaining: Number.isFinite(remaining) && remaining >= 0 && remaining <= 1 ? remaining : null,
+                    resetAt: Number.isFinite(reset) && reset > 0 ? reset : null,
+                };
+            }),
+        };
+    });
+}
+
+function antigravityError(text) {
+    if (/unauthenticated|not (?:logged|signed) in|login required|authentication required|please (?:run .*login|log in|sign in)|no (?:valid )?credentials|\b401\b/i.test(text)) return 'login';
+    if (/unknown command|unrecognized (?:command|option)|unknown flag/i.test(text)) return 'unsupported';
+    return 'unavailable';
+}
+
+let lastQuota = { groups: [], sampledAt: null, error: null };
+let quotaAttemptAt = 0;
+let pendingQuota = null;
+let quotaConfigPath;
+let notifyQuota = () => {};
+
+async function queryAntigravity(configPath) {
+    const prober = require('../agents/path-prober');
+    const binary = configPath ? await prober.checkCustomPath(configPath) : await prober.checkBinaryExists('agy');
+    if (!binary.exists || !binary.path) throw new Error('missing');
+    const exec = require('node:util').promisify(require('node:child_process').execFile);
+    let stdout;
+    try {
+        ({stdout} = await exec(binary.path, ['usage', '--json'], {
+            shell: false, windowsHide: true, timeout: 25000, maxBuffer: 1024 * 1024, encoding: 'utf8',
+        }));
+    } catch (err) {
+        if (err.killed || err.code === 'ETIMEDOUT') throw new Error('timeout');
+        if (err.code === 'ENOENT') throw new Error('missing');
+        throw new Error(antigravityError(String(err.stderr || '') + ' ' + String(err.stdout || '')));
+    }
+    let reply;
+    try { reply = JSON.parse(stdout.replace(/^\uFEFF/, '').trim()); }
+    catch { throw new Error('format'); }
+    if (!Array.isArray(reply?.command?.data?.groups) && typeof reply?.response === 'string') {
+        const code = antigravityError(reply.response);
+        if (code !== 'unavailable') throw new Error(code);
+    }
+    return parseAntigravityGroups(reply);
+}
+
+// Store only confirmed, displayable quota fields in this Maestro profile.
+const quotaRetentionMs = 24 * 60 * 60 * 1000;
+let quotaDisk;
+function quotaStore() {
+    if (!quotaDisk) {
+        const Store = require('electron-store');
+        quotaDisk = new Store({cwd:require('electron').app.getPath('userData'),name:'antigravity-usage-snapshot'});
+    }
+    return quotaDisk;
+}
+function readPreviousQuota(configPath) {
+    try {
+        const saved = quotaStore().get('last');
+        if (!saved || saved.configPath !== configPath || !Number.isFinite(saved.sampledAt) ||
+            saved.sampledAt > Date.now() || Date.now()-saved.sampledAt > quotaRetentionMs ||
+            !Array.isArray(saved.groups)) return null;
+        const groups = saved.groups.map(group => {
+            if (typeof group.name !== 'string' || !Array.isArray(group.buckets)) throw Error();
+            return {name:group.name,buckets:group.buckets.map(bucket => {
+                const {name,window,remaining,resetAt} = bucket;
+                if (typeof name !== 'string' || typeof window !== 'string' ||
+                    !(remaining === null || Number.isFinite(remaining) && remaining >= 0 && remaining <= 1) ||
+                    !(resetAt === null || Number.isFinite(resetAt) && resetAt > 0 && resetAt <= 8.64e15)) throw Error();
+                return {name,window,remaining,resetAt};
+            })};
+        });
+        return {groups, sampledAt:saved.sampledAt, error:null};
+    } catch { return null; }
+}
+function storePreviousQuota(configPath, snapshot) {
+    try {
+        if (snapshot) quotaStore().set('last', {configPath, groups:snapshot.groups, sampledAt:snapshot.sampledAt});
+        else quotaStore().delete('last');
+    } catch { /* An unavailable cache must never prevent a live read. */ }
+}
+function getAntigravityQuota(mode = false) {
+    const configPath = require('../stores/getters').getAgentConfigsStore().get('configs', {}).antigravity?.customPath || '';
+    const empty = {groups:[], sampledAt:null, error:null};
+    if (configPath !== quotaConfigPath) {
+        quotaConfigPath = configPath;
+        quotaAttemptAt = 0;
+        pendingQuota = null;
+        lastQuota = readPreviousQuota(configPath) || empty;
+    }
+    if (lastQuota.sampledAt && Date.now()-lastQuota.sampledAt > quotaRetentionMs) lastQuota = empty;
+    if (mode === 'cached') return Promise.resolve(lastQuota.sampledAt ? {...lastQuota, previous:!quotaAttemptAt} : null);
+    const manual = mode === true;
+    if (!pendingQuota && (manual || Date.now()-quotaAttemptAt >= 15000)) {
+        const request = queryAntigravity(configPath)
+            .then(groups => ({groups, sampledAt:Date.now(), error:null}))
+            .catch(err => {
+                const known = ['login','missing','unsupported','format','timeout'];
+                return {...(err.message === 'login' ? empty : lastQuota), error:known.includes(err.message) ? err.message : 'unavailable'};
+            })
+            .then(result => {
+                if (pendingQuota !== request) return lastQuota;
+                if (!result.error) storePreviousQuota(configPath,result);
+                else if (result.error === 'login') storePreviousQuota(configPath,null);
+                lastQuota = result;
+                quotaAttemptAt = Date.now();
+                pendingQuota = null;
+                notifyQuota(result);
+                return result;
+            });
+        pendingQuota = request;
+    }
+    if (pendingQuota && (manual || !lastQuota.sampledAt)) return pendingQuota;
+    return Promise.resolve(pendingQuota ? {...lastQuota,refreshing:true} : lastQuota);
+}
+exports.getAntigravityQuota = getAntigravityQuota;
+exports.setAntigravityQuotaNotifier = fn => { notifyQuota = fn; };

@@ -117,6 +117,7 @@ function formatLogLine(timestamp, from, content, readOnly, imageFilenames, turn 
     }
     if (turn && turn.messageId) line += '|messageId:' + encodeURIComponent(turn.messageId);
     if (turn && ['standard', 'readonly', 'full'].includes(turn.permissionMode)) line += '|mode:' + turn.permissionMode;
+    if (turn?.invitation) line += '|invite:' + encodeURIComponent(JSON.stringify(turn.invitation));
     return line + '\n';
 }
 /**
@@ -193,7 +194,7 @@ async function readLog(logPath) {
                 // Parse optional trailing fields (readOnly, images:...)
                 let escapedContent;
                 let readOnly = false;
-                let imageFilenames, messageId, permissionMode;
+                let imageFilenames, messageId, permissionMode, invitation;
                 if (pipeIndices.length >= 3) {
                     escapedContent = line.substring(pipeIndices[1] + 1, pipeIndices[2]);
                     // Parse remaining fields after content
@@ -202,6 +203,8 @@ async function readLog(logPath) {
                         const field = line.substring(pipeIndices[fi] + 1, nextEnd);
                         if (field.startsWith('messageId:')) {
                             try { messageId = decodeURIComponent(field.slice(10)); } catch { /* legacy or malformed marker */ }
+                        } else if (field.startsWith('invite:')) {
+                            try { invitation = JSON.parse(decodeURIComponent(field.slice(7))); } catch {}
                         } else if (/^mode:(standard|full|readonly)$/.test(field)) {
                             permissionMode = field.slice(5);
                         } else if (field === 'readOnly') {
@@ -230,7 +233,7 @@ async function readLog(logPath) {
                     timestamp,
                     from,
                     content: unescapeContent(escapedContent),
-                    ...(messageId && { messageId }), ...(permissionMode && { permissionMode }),
+                    ...(invitation && { invitation }), ...(messageId && { messageId }), ...(permissionMode && { permissionMode }),
                     ...(readOnly && { readOnly: true }),
                     ...(imageFilenames && imageFilenames.length > 0 && { images: imageFilenames }),
                 });

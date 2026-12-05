@@ -84,6 +84,7 @@ const { normalizeCodexServiceTier } = require("../security/guardian/codex-servic
  */
 const groupChatWriteQueue = (0, atomic_json_store_1.createKeyedWriteQueue)();
 const enqueueWrite = (chatId, fn) => groupChatWriteQueue.enqueue(chatId, fn);
+exports.isDirectRoom = chat => chat?.moderatorAgentId === "none" || chat?.discussionMode === true;
 const bootstrapStore = new electron_store_1.default({
     name: 'maestro-bootstrap',
     defaults: {},
@@ -187,7 +188,7 @@ function resolveAllowModeratorDirectEdits(explicit, moderatorConfig) {
  */
 async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireIdleParticipants, workspacePath, allowModeratorDirectEdits) {
     // Validate agent ID supports group chat moderation
-    if (!(0, capabilities_1.hasCapability)(moderatorAgentId, 'supportsGroupChatModeration')) {
+    if (moderatorAgentId !== 'none' && !(0, capabilities_1.hasCapability)(moderatorAgentId, 'supportsGroupChatModeration')) {
         throw new Error(`Invalid moderator agent ID: ${moderatorAgentId}. Agent does not support group chat moderation.`);
     }
     // Sanitize the chat name
@@ -208,6 +209,7 @@ async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireI
     const groupChat = {
         id,
         name: sanitizedName,
+        ...(moderatorAgentId === "none" ? {directModeSince: now} : {}),
         createdAt: now,
         updatedAt: now,
         moderatorAgentId,
@@ -359,6 +361,8 @@ function updateGroupChat(id, updates) {
             updatedAt: Date.now(),
         };
         const moderatorChanged = updated.moderatorAgentId !== chat.moderatorAgentId;
+        if (moderatorChanged) updated.moderatorAgentSessionId = undefined;
+        if (exports.isDirectRoom(chat) !== exports.isDirectRoom(updated)) updated.directModeSince = Date.now();
         if (moderatorChanged || 'moderatorConfig' in updates) {
             const config = updated.moderatorConfig;
             // A change of provider may reuse the old config when no new one was supplied.

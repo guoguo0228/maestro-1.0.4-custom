@@ -61,6 +61,9 @@ function registerStatsHandlers(deps) {
     // window.
     const broadcastToAllWindows = (0, safe_send_1.createSafeSend)(() => electron_1.BrowserWindow.getAllWindows());
     const safeSend = broadcastToAllWindows;
+    require('../../agents/codex-usage-startup').onCodexQuotaSampled(() => safeSend('stats:updated','codex_quota'));
+    usage_dashboard_reads_1.setAntigravityQuotaNotifier(snapshot => safeSend('stats:antigravity-quota', snapshot));
+    electron_1.ipcMain.handle('stats:get-antigravity-quota', (_event, force) => usage_dashboard_reads_1.getAntigravityQuota(force === "cached" ? "cached" : force === true));
     (0, stats_indexing_1.setStatsIndexingBroadcaster)((state) => broadcastToAllWindows(stats_indexing_1.STATS_INDEXING_CHANNEL, state));
     // Query events are buffered, so the update is announced when the batch is
     // committed: a dashboard that refetches on the event then reads the new rows.
