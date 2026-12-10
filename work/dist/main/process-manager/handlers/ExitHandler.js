@@ -549,6 +549,12 @@ class ExitHandler {
             errorType,
             commandPermissionDenied: commandPermissionDenied || null,
         };
+        if (toolType === 'codex' || toolType === 'antigravity') {
+            const single = /^(.*?)(?:-ai-.+|-batch-\d+)$/.exec(sessionId);
+            if (single || sessionId.startsWith('group-chat-')) {
+                require('../../stats/sidebar-quota').onSidebarQuotaTurn(toolType, single?.[1]);
+            }
+        }
         this.emitter.emit('exit', sessionId, code, signal, exitContext);
     }
     /**

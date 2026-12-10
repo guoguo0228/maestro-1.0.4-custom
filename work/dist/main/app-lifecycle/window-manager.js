@@ -136,6 +136,7 @@ function createWindowManager(deps) {
                 webviewTag: true,
             },
         });
+        require("../taskbar-unread/service").attach(browserWindow);
         // Restore maximized/fullscreen state after window is created
         if (bounds?.isFullScreen) {
             browserWindow.setFullScreen(true);

@@ -378,6 +378,7 @@ function getAntigravityQuota(mode = false) {
         lastQuota = readPreviousQuota(configPath) || empty;
     }
     if (lastQuota.sampledAt && Date.now()-lastQuota.sampledAt > quotaRetentionMs) lastQuota = empty;
+    if (mode === 'sidebar-cache') return Promise.resolve(lastQuota);
     if (mode === 'cached') return Promise.resolve(lastQuota.sampledAt ? {...lastQuota, previous:!quotaAttemptAt} : null);
     const manual = mode === true;
     if (!pendingQuota && (manual || Date.now()-quotaAttemptAt >= 15000)) {

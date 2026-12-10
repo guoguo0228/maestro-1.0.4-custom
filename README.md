@@ -1,18 +1,18 @@
-# Maestro 1.0.4 定制版（Windows · v1.0.4-custom.5）
+# Maestro 1.0.4 定制版（Windows · v1.0.4-custom.6）
 
 > **衍生声明与开源协议**：本项目基于上游 **[RunMaestro/Maestro](https://github.com/RunMaestro/Maestro)** 官方 **`v1.0.4`**（作者：Pedram Amini，提交 `508ef120`）修改定制而来，定制修改者为 **Liyuan**（`2026-11-28`）。本项目整体继续遵循并继承上游的 **GNU Affero General Public License v3.0（`AGPL-3.0`）** 开源协议，完整协议文本见根目录 [LICENSE](LICENSE)。
 
-## 安装 v1.0.4-custom.5（Windows）
+## 安装 v1.0.4-custom.6（Windows）
 
-本版用于已有的 Maestro 1.0.4 Windows 桌面安装。完整 ZIP 包含桌面 ASAR、外置 CLI 运行文件、3 份提示词及 Node.js 安装助手。[正式发布页](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.5) · [下载 ZIP](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.5/maestro-1.0.4-custom.5-win-package.zip)
+本版用于已有的 Maestro 1.0.4 Windows 桌面安装。完整 ZIP 包含桌面 ASAR、外置 CLI 运行文件、3 份提示词及 Node.js 安装助手。[正式发布页](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.6) · [下载 ZIP](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.6/maestro-1.0.4-custom.6-win-package.zip)
 
 | 实物 | 字节数 | SHA-256 |
 |---|---:|---|
-| `maestro-1.0.4-custom.5-win-package.zip` | 132,263,171 | `05660021ca246783e2ec47de0f895cdf70ff99dc7d35baa47ba58588f22f8005` |
-| ZIP 内的 `app.asar` | 519,450,821 | `fd54e8996c17c647ba29d8e49c4e9977717c37212c4b71cd2fc695f40ff3110b` |
-| ZIP 内的 `maestro-cli.js` | 5,466,875 | `e23a321e68bc11a459201339f686ee216a8ff49b23e12a7a8219ed162d3bbdcd` |
+| `maestro-1.0.4-custom.6-win-package.zip` | 132,390,834 | `dee4c4c4830d65a1273b0d63c9deb3f4394e586518387abfeba72486410c2a20` |
+| ZIP 内的 `app.asar` | 519,902,832 | `5943816a899752c012c01d5754101458a4bd402f1645d31a5affb2785a7774a9` |
+| ZIP 内的 `maestro-cli.js` | 5,469,165 | `3f1d065e5f90da541c7f087f88d49e081dcfe97b883e03f6d4a259794597aa65` |
 
-下载后用 `Get-FileHash -Algorithm SHA256 .\maestro-1.0.4-custom.5-win-package.zip` 核对摘要，完整解压。退出 Maestro（包括后台进程），在解压目录以同一 Windows 用户的管理员 PowerShell 执行以下命令。需要可用的 Node.js，发布验证使用 Node.js 26。
+下载后用 `Get-FileHash -Algorithm SHA256 .\maestro-1.0.4-custom.6-win-package.zip` 核对摘要，完整解压。退出 Maestro（包括后台进程），在解压目录以同一 Windows 用户的管理员 PowerShell 执行以下命令。需要可用的 Node.js，发布验证使用 Node.js 26。
 
 ```powershell
 node .\Install-Candidate.cjs
@@ -28,6 +28,16 @@ node .\Install-Candidate.cjs --add-work-dir (Resolve-Path '..\MyProject').Path -
 如需授权整块非系统盘的可用目录，可传入该盘的根路径。助手沿用 Maestro 的路径校验，保留原有工作目录和 DSH 放宽选项。备份位于 `%LOCALAPPDATA%\MaestroCandidateBackups\maestro-1.0.4-*`。安装失败时助手自动按相反顺序回滚。成功后如需手动恢复，先退出 Maestro，再按对应 `backup.json` 的 `saved`、`target` 和 SHA-256 恢复已备份文件。没有 `saved` 的条目表示该目标在安装前不存在。
 
 ZIP 是程序资源更新包。首次使用 SolidWorks MCP 且原安装缺少配套资源时，将本标签 `release/resources/solidworks-mcp/` 的 124 个文件按相同目录结构复制到 Maestro 的 `resources/solidworks-mcp/`。本标签对 SolidWorks 说明文档和来源清单做了路径脱敏，仓库内的配套摘要已更新。ZIP 内构建清单的 SolidWorks 摘要记录原验收快照。已有配套资源可继续使用。[SolidWorks 随包文件](release/resources/solidworks-mcp)
+
+## custom.6 的变更
+
+- **左侧智能体栏 Codex & Antigravity 额度仪表**：
+  - 在左侧智能体栏「群聊」正上方新增 Codex 与 Antigravity 两枚紧凑环形额度仪表，Antigravity 中心「A」字标设为纯黑色（`#000000`）；
+  - 采用正圆左右对称双弧设计（顶部 5 小时额度 184° 优弧、底部周额度 132° 劣弧，两侧保留 22° 对称空隙），两段弧的剩余额度统一从左端填充、消耗时从右端回退，满额时严格左右对称；
+  - Antigravity 弧段只读取 `Gemini Models`，350 ms 悬浮提示同时展示 `Gemini Models` 与 `Claude and GPT models` 并高亮当前窗口，点击打开 260 px 详情弹层并支持一键跳转「管理用量」；
+  - Antigravity 与 Codex 的悬浮提示和点击弹层均统一显示**重置剩余时间（倒计时）**，细节窗口打开期间每 30 秒自动刷新。
+- **Windows 原生任务栏未读红点角标**：通过 Electron 原生 `setOverlayIcon()` 为单聊与群聊主持人最终回复显示未读红点角标，窗口聚焦或切换查看对应会话后自动清除。
+- **订阅额度仪表板与群聊体验增强**：汇总同步自 `custom.5` 以来的多项运行时改进，包括 Codex / Antigravity 订阅额度读取与定时刷新、群聊会话恢复与用量统计、群聊手动上下文压缩、直连群聊讨论与主持人选择器、长对话切换性能优化，以及桌面端与 Web 端菜单动效与 `prefers-reduced-motion` 适配。
 
 ## custom.5 的变更
 
@@ -56,7 +66,7 @@ ZIP 是程序资源更新包。首次使用 SolidWorks MCP 且原安装缺少配
 
 ## 从公开基线重建与校验
 
-本项目从上游 Maestro `v1.0.4` 派生。custom.2 至 custom.5 验收时读取的前序定制基线 SHA-256 为 `b914d228e93bbc7cb445034079fafd54ba7c0bebb636bfb847e92bab1aa0d1cd`。公开的 custom.1 附件整体摘要不同，其 `node_modules` 目录元数据与 347,092,543 字节保留区已核实一致，保留区 SHA-256 为 `d1778013f1e0cb9dfedadf85bfa5a17d8aeda91c261edb4416fd664bd00ecdce`。构建器从基线保留这部分数据，归档内的 `dist/` 和 `package.json` 则由本标签的 `work/` 生成。
+本项目从上游 Maestro `v1.0.4` 派生。custom.2 至 custom.6 验收时读取的前序定制基线 SHA-256 为 `b914d228e93bbc7cb445034079fafd54ba7c0bebb636bfb847e92bab1aa0d1cd`。公开的 custom.1 附件整体摘要不同，其 `node_modules` 目录元数据与 347,092,543 字节保留区已核实一致，保留区 SHA-256 为 `d1778013f1e0cb9dfedadf85bfa5a17d8aeda91c261edb4416fd664bd00ecdce`。构建器从基线保留这部分数据，归档内的 `dist/` 和 `package.json` 则由本标签的 `work/` 生成。
 
 在本标签的仓库根目录运行。先下载旧版公开 ASAR 并校验其完整 SHA-256，再进行构建。`@electron/asar` 是离线回读校验用的开发依赖。
 

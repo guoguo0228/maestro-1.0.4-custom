@@ -1213,9 +1213,64 @@ function createCueStatsApi() {
 
 // src/main/preload/notifications.ts
 var import_electron18 = require("electron");
+function installTaskbarReadReceipts(send) {
+    if (process.platform !== 'win32') return;
+    const attribute='data-maestro-unread-view';
+    const selector='['+attribute+']';
+    let frame=0,last='';
+    function publish(){
+        frame=0;
+        const views=[];
+        if(document.visibilityState==='visible' && document.hasFocus()) {
+            for(const region of document.querySelectorAll(selector)){
+                if(!region.getClientRects().length || !region.checkVisibility({visibilityProperty:true,opacityProperty:true})) continue;
+                try {
+                    const parts=JSON.parse(region.getAttribute(attribute));
+                    const scroller=parts[0]==="tab"?region.querySelector(".overflow-y-auto"):region;
+                    if(!scroller) continue;
+                    const bounds=scroller.getBoundingClientRect();
+                    const top=Math.max(0,bounds.top), bottom=Math.min(innerHeight,bounds.bottom);
+                    const ids=new Set();
+                    for(const row of region.querySelectorAll("[data-maestro-read-marker]")){
+                        const rect=row.getBoundingClientRect();
+                        if(rect.bottom<=top || !rect.width || !rect.height) continue;
+                        if(rect.top>=bottom) break;
+                        ids.add(row.getAttribute("data-maestro-read-marker"));
+                    }
+                    views.push([parts,[...ids]]);
+                } catch { /* view was unmounted */ }
+            }
+        }
+        const serialized=JSON.stringify(views);
+        if(serialized!==last) { last=serialized;send(views); }
+    }
+    function next(){if(!frame) frame=requestAnimationFrame(publish);}
+    function reset(){last='';next();}
+    const relevant=selector+",[data-maestro-read-marker]";
+    const includesRegion=node=>node.nodeType===1 && (node.matches(relevant)||node.querySelector(relevant));
+    function start(){
+        new MutationObserver(changes=>{
+            if(changes.some(c=>c.type==="attributes"
+                ? (c.attributeName===attribute || c.attributeName==="data-maestro-read-marker" ||
+                    c.target.matches(selector) || c.target.querySelector(selector))
+                : [...c.addedNodes,...c.removedNodes].some(includesRegion))) next();
+        }).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:[attribute,"data-maestro-read-marker","class","hidden","style"]});
+        document.addEventListener("scroll",next,{capture:true,passive:true});
+        window.addEventListener("resize",next);
+        window.addEventListener('focus',reset);
+        window.addEventListener('blur',()=>{last='';send([]);});
+        document.addEventListener('visibilitychange',reset);
+        next();
+    }
+    if(document.readyState==='loading')window.addEventListener('DOMContentLoaded',start,{once:true});
+    else start();
+}
+
 function createNotificationApi() {
+    installTaskbarReadReceipts(views => import_electron18.ipcRenderer.send("taskbarUnread:view",views));
   return {
-    incomingMessage: (alert) => import_electron18.ipcRenderer.invoke("notification:incomingMessage", alert),
+    reportFinalReply: (session,tab,user,reply) => import_electron18.ipcRenderer.send("taskbarUnread:reply",session,tab,user,reply),
+        incomingMessage: (alert) => import_electron18.ipcRenderer.invoke("notification:incomingMessage", alert),
     onPlayMessageSound: (callback) => {
       const listener = () => callback();
       import_electron18.ipcRenderer.on("notification:playMessageSound", listener);
@@ -4737,6 +4792,14 @@ var MAESTRO_CLI_PATH_ARG_PREFIX = "--maestro-cli-path=";
 // src/main/preload/index.ts
 var resolvedMaestroCliPath = process.argv.find((a) => a.startsWith(MAESTRO_CLI_PATH_ARG_PREFIX))?.slice(MAESTRO_CLI_PATH_ARG_PREFIX.length) ?? null;
 import_electron65.contextBridge.exposeInMainWorld("maestro", {
+  sidebarQuota: {
+    get: (provider, sessionId, cacheOnly = false) => import_electron65.ipcRenderer.invoke("sidebar-quota:get", provider, sessionId, cacheOnly === true),
+    onChanged: (callback) => {
+      const listener = (_event, provider, invalidated) => callback(provider, invalidated);
+      import_electron65.ipcRenderer.on("sidebar-quota:changed", listener);
+      return () => import_electron65.ipcRenderer.removeListener("sidebar-quota:changed", listener);
+    }
+  },
   // Settings API
   settings: createSettingsApi(),
   // Sessions persistence API

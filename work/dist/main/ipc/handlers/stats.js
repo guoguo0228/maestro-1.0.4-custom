@@ -61,8 +61,42 @@ function registerStatsHandlers(deps) {
     // window.
     const broadcastToAllWindows = (0, safe_send_1.createSafeSend)(() => electron_1.BrowserWindow.getAllWindows());
     const safeSend = broadcastToAllWindows;
-    require('../../agents/codex-usage-startup').onCodexQuotaSampled(() => safeSend('stats:updated','codex_quota'));
-    usage_dashboard_reads_1.setAntigravityQuotaNotifier(snapshot => safeSend('stats:antigravity-quota', snapshot));
+    const Store = require('electron-store');
+    const ledgerStore = new Store({cwd:electron_1.app.getPath('userData'),name:'quota-reminder-state'});
+    const sendAlert = (0,safe_send_1.createSafeSend)(() =>
+        electron_1.BrowserWindow.getFocusedWindow() || electron_1.BrowserWindow.getAllWindows()[0]);
+    const reminders = createQuotaReminderMonitor({settingsStore,ledgerStore,
+        notify:message=>sendAlert('remote:notifyToast',message)});
+    const runReminder = fn => {
+        try { fn(); }
+        catch(error) { logger_1.logger.warn('Quota reminder unavailable',LOG_CONTEXT,{error:String(error)}); }
+    };
+    const antigravityAccount = () =>
+        require('../../stores/getters').getAgentConfigsStore().get('configs',{}).antigravity?.customPath || '';
+    require('../../agents/codex-usage-startup').onCodexQuotaSampled(snapshot=>{
+        safeSend('stats:updated','codex_quota');
+        runReminder(()=>reminders.codex(snapshot));
+    });
+    usage_dashboard_reads_1.setAntigravityQuotaNotifier(snapshot=>{
+        safeSend('stats:antigravity-quota',snapshot);
+        runReminder(()=>reminders.antigravity(snapshot,antigravityAccount()));
+    });
+    const stopWatchingReminder = settingsStore.onDidChange('quotaReminder',()=>{
+        safeSend('stats:updated','quota_alert_preference');
+        runReminder(()=>{
+            if (!reminders.enabled()) { reminders.clear(); return; }
+            // Re-evaluate the last good readings without issuing network requests.
+            for (const snapshot of Object.values(require('../../stores/codexUsageStore').getAllCodexUsageSnapshots())) {
+                reminders.codex(snapshot);
+            }
+            const account = antigravityAccount();
+            void usage_dashboard_reads_1.getAntigravityQuota('cached').then(snapshot=>{
+                if (account===antigravityAccount()) runReminder(()=>reminders.antigravity(snapshot,account));
+            }).catch(()=>{});
+        });
+    });
+    electron_1.app.once('will-quit',stopWatchingReminder);
+
     electron_1.ipcMain.handle('stats:get-antigravity-quota', (_event, force) => usage_dashboard_reads_1.getAntigravityQuota(force === "cached" ? "cached" : force === true));
     (0, stats_indexing_1.setStatsIndexingBroadcaster)((state) => broadcastToAllWindows(stats_indexing_1.STATS_INDEXING_CHANNEL, state));
     // Query events are buffered, so the update is announced when the batch is
@@ -383,4 +417,81 @@ function registerStatsHandlers(deps) {
         (0, stats_1.getStatsDB)().clearInitializationResult();
         return true;
     }));
+}
+
+// Quota samples arrive in main even while the dashboard is closed. Keep one
+// crossing ledger on this machine for all desktop windows and web clients.
+function createQuotaReminderMonitor({settingsStore, ledgerStore, notify, now = Date.now}) {
+    const hash = require('node:crypto').createHash;
+    const day = 86400000;
+    const percent = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:1});
+    function preference() {
+        const setting = settingsStore.get('quotaReminder');
+        return setting?.enabled === true && Number.isInteger(setting.threshold) &&
+            setting.threshold >= 1 && setting.threshold <= 100 ? setting.threshold : 0;
+    }
+    function check(provider, account, sampleTime, rows) {
+        const threshold = preference();
+        const timestamp = now();
+        if (!threshold || !Number.isFinite(sampleTime) || sampleTime > timestamp || timestamp-sampleTime >= day) return;
+        const ledger = {...ledgerStore.get('lowWindows', {})};
+        let changed = false;
+        const newlyLow = [];
+        for (const [key, previous] of Object.entries(ledger)) {
+            if ((previous.reset && previous.reset <= timestamp) || previous.seen < timestamp-30*day) {
+                delete ledger[key];
+                changed = true;
+            }
+        }
+        for (const {windowKey,label,remaining,reset} of rows) {
+            if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100 || (reset && reset <= timestamp)) continue;
+            const id = hash('sha256').update(JSON.stringify([provider, account, windowKey])).digest('hex');
+            const previous = ledger[id];
+            if (previous && sampleTime < previous.seen) continue;
+            if (remaining >= threshold) {
+                if (previous) { delete ledger[id]; changed = true; }
+                continue;
+            }
+            if (!previous) newlyLow.push({label,remaining});
+            if (!previous || previous.reset !== reset || sampleTime-previous.seen >= day) {
+                ledger[id] = {reset,seen:sampleTime};
+                changed = true;
+            }
+        }
+        if (changed) ledgerStore.set('lowWindows',ledger);
+        if (newlyLow.length) {
+            const lowest = newlyLow.reduce((a,b)=>a.remaining <= b.remaining ? a : b);
+            const extra = newlyLow.length > 1 ? '，共 '+newlyLow.length+' 个窗口低于阈值' : '';
+            notify({title:provider+' 剩余额度提醒',
+                message:lowest.label+' 剩余 '+percent.format(lowest.remaining)+'%，低于 '+threshold+'%'+extra+'。',color:'red'});
+        }
+    }
+    function codex(snapshot) {
+        if (!snapshot || snapshot.authState !== 'authenticated' || !snapshot.codexHomeKey) return;
+        const account = process.platform === 'win32' ? snapshot.codexHomeKey.toLowerCase() : snapshot.codexHomeKey;
+        const rows = [];
+        const add = (windowKey,label,window) => {
+            if (!window || !Number.isFinite(window.percent)) return;
+            rows.push({windowKey,label,remaining:100-Math.max(0, Math.min(100,window.percent)),
+                reset:Date.parse(window.resetsAt)||0});
+        };
+        add('session','会话窗口',snapshot.session);
+        add('weekly','每周窗口',snapshot.weekly);
+        for (const limit of snapshot.additionalLimits ?? []) add('limit:'+limit.name,limit.name,limit);
+        check('Codex',account,Date.parse(snapshot.sampledAt),rows);
+    }
+    function antigravity(snapshot, account) {
+        if (!snapshot || snapshot.error || snapshot.refreshing) return;
+        const rows = [];
+        for (const group of snapshot.groups ?? []) {
+            for (const bucket of group.buckets) {
+                const name = ({weekly:'每周','5h':'5 小时'})[bucket.window] || bucket.name || bucket.window;
+                rows.push({windowKey:[group.name,bucket.window,bucket.name],label:group.name+' · '+name,
+                    remaining:Number.isFinite(bucket.remaining) ? Number((bucket.remaining*100).toFixed(8)) : null,
+                    reset:bucket.resetAt||0});
+            }
+        }
+        check('Antigravity',account||'',snapshot.sampledAt,rows);
+    }
+    return {codex,antigravity,enabled:preference,clear:()=>ledgerStore.delete('lowWindows')};
 }

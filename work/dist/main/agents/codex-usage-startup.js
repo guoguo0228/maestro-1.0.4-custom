@@ -264,6 +264,8 @@ async function runCodexUsageSampling(deps) {
 const codexReadsByHome = new Map();
 let onCodexSample = () => {};
 exports.onCodexQuotaSampled = fn => { onCodexSample = fn; };
+exports.getSidebarQuotaTarget = (session, store) => buildTarget(session, getAgentLevelEnvVars(store));
+exports.sampleSidebarCodexQuota = target => sampleCodexHome(target);
 function sampleCodexHome(target, afterResetHome) {
     const canonical = key => process.platform === 'win32' ? path_1.default.resolve(key).toLowerCase() : path_1.default.resolve(key);
     const key = canonical(target.codexHomeKey);
@@ -273,7 +275,7 @@ function sampleCodexHome(target, afterResetHome) {
         .then(snapshot => {
             if (codexReadsByHome.get(key) === request) {
                 (0,codexUsageStore_1.setCodexUsageSnapshot)(snapshot);
-                onCodexSample();
+                onCodexSample(snapshot);
             }
             return snapshot;
         }).finally(() => {

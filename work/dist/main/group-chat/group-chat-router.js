@@ -2091,15 +2091,18 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
     if (shouldPersistModeratorMessage) {
         // Persist only after validating an explicitly requested handoff. A prose-only
         // acknowledgement is retried or rejected instead of appearing as a final answer.
-        await (0, group_chat_log_1.appendToLog)(chat.logPath, 'moderator', displayMessage);
+        const badgeMessageId = require('node:crypto').randomUUID();
+        const savedAt = await (0, group_chat_log_1.appendToLog)(chat.logPath, 'moderator', displayMessage, false, undefined, {messageId:badgeMessageId});
         if (signal?.aborted)
             return;
         logger_1.logger.debug(`[GroupChat:Debug] Message appended to log`);
         const moderatorMessage = {
-            timestamp: new Date().toISOString(),
+            messageId: badgeMessageId,
+            timestamp: savedAt,
             from: 'moderator',
             content: displayMessage,
         };
+        require('../taskbar-unread/service').moderator(groupChatId, moderatorMessage);
         groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, moderatorMessage);
         logger_1.logger.debug(`[GroupChat:Debug] Emitted moderator message to renderer`);
         if (getSessionsCallback) {

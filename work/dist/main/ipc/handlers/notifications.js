@@ -351,6 +351,7 @@ function resolveNotificationClickWindow(sessionId, deps) {
  * Register all notification-related IPC handlers
  */
 function registerNotificationsHandlers(deps) {
+    require("../../taskbar-unread/service").register();
     // Capture the window getter for the module-level queue helpers so completion
     // events reach both the desktop renderer and web-desktop bridge clients.
     commandCompletedSafeSend = (0, safe_send_1.createSafeSend)(deps?.getMainWindow ?? (() => null));

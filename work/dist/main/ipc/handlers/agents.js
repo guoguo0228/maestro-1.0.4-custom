@@ -678,6 +678,7 @@ async function discoverOpenCodeSlashCommandsRemote(sshRemote, cwd) {
     }
 }
 function registerAgentsHandlers(deps) {
+    require('../../stats/sidebar-quota').registerSidebarQuota(deps);
     const { getAgentDetector, agentConfigsStore, settingsStore, sessionsStore } = deps;
     // Detect all available agents (supports SSH remote detection via optional sshRemoteId)
     electron_1.ipcMain.handle('agents:detect', (0, ipcHandler_1.withIpcErrorLogging)(handlerOpts('detect'), async (sshRemoteId) => {
