@@ -220,6 +220,7 @@ function registerGroupChatHandlers(deps) {
     const roomSetup = (0, keyedWriteQueue_1.createKeyedWriteQueue)();
     const { getMainWindow, getProcessManager, getAgentDetector, getCustomEnvVars, getAgentConfig } = deps;
     const safeSend = (0, safe_send_1.createSafeSend)(getMainWindow);
+    (0, group_chat_log_1.onMessageAppended)((id, timestamp) => safeSend('groupChat:messageTime', id, timestamp));
     const membership = require("../../group-chat/group-chat-membership");
     const roster = {
         load: group_chat_storage_1.loadGroupChat,
@@ -388,7 +389,7 @@ function registerGroupChatHandlers(deps) {
         if (!chat) {
             throw new Error(`Group chat not found: ${id}`);
         }
-        await (0, group_chat_log_1.appendToLog)(chat.logPath, from, content);
+        await (0, group_chat_log_1.appendToLog)(chat.logPath, from, content, undefined, undefined, undefined, id);
         logger_1.logger.debug(`Appended message to ${id} from ${from}`, LOG_CONTEXT);
     }));
     // Get all messages from the chat log
@@ -551,7 +552,7 @@ electron_1.ipcMain.handle('groupChat:decideInvitation', (0, ipcHandler_1.withIpc
             if (log.some(row=>row.messageId===decisionId)) return;
             if (!accept) {
                 const content = '已跳过 '+original.from+' 的接力邀请。';
-                const timestamp = await group_chat_log_1.appendToLog(chat.logPath,'system',content,false,undefined,{messageId:decisionId});
+                const timestamp = await group_chat_log_1.appendToLog(chat.logPath,'system',content,false,undefined,{messageId:decisionId},id);
                 exports.groupChatEmitters.emitMessage?.(id,{timestamp,from:'system',content,messageId:decisionId});
                 return;
             }

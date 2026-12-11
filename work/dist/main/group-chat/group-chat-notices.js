@@ -352,7 +352,7 @@ async function postRoomNotice(groupChatId, notice, deps = {}) {
         const append = deps.appendToLog || appendToLog;
         const timestamp = nowIso(deps.now);
         try {
-            const writtenAt = await append(logPath, "system", content, undefined, undefined, { messageId });
+            const writtenAt = await append(logPath, "system", content, undefined, undefined, { messageId }, chatId);
             const finalTimestamp = writtenAt || timestamp;
             if (shouldEmit && emitMessage) {
                 try {

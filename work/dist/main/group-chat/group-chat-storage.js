@@ -239,6 +239,12 @@ async function createGroupChat(name, moderatorAgentId, moderatorConfig, requireI
  * @returns The GroupChat object, or null if not found
  */
 async function loadGroupChat(id) {
+    const chat = await loadGroupChatMetadata(id);
+    if (!chat) return null;
+    const lastMessageAt = await require('./group-chat-log').readLastMessageTimestamp(chat.logPath);
+    return { ...chat, lastMessageAt };
+}
+async function loadGroupChatMetadata(id) {
     try {
         const metadataPath = getMetadataPath(id);
         const content = await fs.readFile(metadataPath, 'utf-8');
@@ -253,7 +259,7 @@ async function loadGroupChat(id) {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
             return null;
         }
-        const chat = parsed;
+        const { lastMessageAt, ...chat } = parsed;
         // Both paths are a function of the id. Metadata that lacks them used to
         // hand `undefined` to every reader, so the chat could never open again
         // (MAESTRO-170/171). Fill them in; the next metadata write keeps them.
@@ -343,7 +349,7 @@ function deleteGroupChat(id) {
  */
 function updateGroupChat(id, updates) {
     return enqueueWrite(id, async () => {
-        const chat = await loadGroupChat(id);
+        const chat = await loadGroupChatMetadata(id);
         if (!chat) {
             throw new Error(`Group chat not found: ${id}`);
         }
@@ -400,7 +406,7 @@ function updateGroupChat(id, updates) {
  */
 function addParticipantToChat(id, participant) {
     return enqueueWrite(id, async () => {
-        const chat = await loadGroupChat(id);
+        const chat = await loadGroupChatMetadata(id);
         if (!chat) {
             throw new Error(`Group chat not found: ${id}`);
         }
@@ -437,7 +443,7 @@ function removeParticipantFromChat(id, participantName) {
  */
 function removeParticipantFromChatWithResult(id, participantName) {
     return enqueueWrite(id, async () => {
-        const chat = await loadGroupChat(id);
+        const chat = await loadGroupChatMetadata(id);
         if (!chat) {
             throw new Error(`Group chat not found: ${id}`);
         }
@@ -480,7 +486,7 @@ async function getParticipant(id, participantName) {
  */
 function updateParticipant(id, participantName, updates, expectedSessionId) {
     return enqueueWrite(id, async () => {
-        const chat = await loadGroupChat(id);
+        const chat = await loadGroupChatMetadata(id);
         if (!chat) {
             throw new Error(`Group chat not found: ${id}`);
         }
@@ -677,7 +683,7 @@ function extractFirstSentence(message) {
 
 function saveContextCheckpoint(id, expected, checkpoint) {
     return enqueueWrite(id, async () => {
-        const chat = await loadGroupChat(id);
+        const chat = await loadGroupChatMetadata(id);
         if (!chat || chat.contextCheckpoint?.digest !== expected?.digest)
             throw new Error("群聊或压缩位置已改变，请重试。");
         await (0, atomic_json_store_1.atomicWriteJson)(getMetadataPath(id), {

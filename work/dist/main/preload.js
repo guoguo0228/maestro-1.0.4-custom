@@ -996,6 +996,11 @@ function createGroupChatApi() {
       import_electron14.ipcRenderer.on("groupChat:message", handler);
       return () => import_electron14.ipcRenderer.removeListener("groupChat:message", handler);
     },
+    onMessageTime: (callback) => {
+      const handler = (_, groupChatId, timestamp) => callback(groupChatId, timestamp);
+      import_electron14.ipcRenderer.on("groupChat:messageTime", handler);
+      return () => import_electron14.ipcRenderer.removeListener("groupChat:messageTime", handler);
+    },
     onStateChange: (callback) => {
       const handler = (_, groupChatId, state) => callback(groupChatId, state);
       import_electron14.ipcRenderer.on("groupChat:stateChange", handler);

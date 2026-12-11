@@ -4,6 +4,31 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
+const releaseSha256 = '4b034a61bec89112ed694ee03421b84f6c2c2b4249fa813ff4ce7a7849aabbfb';
+
+function verifyInstalledVersion(file) {
+    const fd = fs.openSync(file, 'r');
+    try {
+        const size = fs.fstatSync(fd).size;
+        function read(offset, length) {
+            if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
+                length <= 0 || offset + length > size) throw Error('Invalid installed ASAR range.');
+            const bytes = Buffer.alloc(length);
+            if (fs.readSync(fd, bytes, 0, length, offset) !== length) throw Error('Incomplete installed ASAR.');
+            return bytes;
+        }
+        const header = read(0, 16);
+        const length = header.readUInt32LE(12), dataStart = 8 + header.readUInt32LE(4);
+        if (header.readUInt32LE(0) !== 4 || length > 64 * 1024 * 1024 ||
+            dataStart < 16 + length || dataStart > size) throw Error('Invalid installed ASAR header.');
+        const member = JSON.parse(read(16, length)).files['package.json'];
+        if (!member || member.unpacked || !/^\d+$/.test(member.offset) || member.size > 1024 * 1024) {
+            throw Error('Invalid installed package metadata.');
+        }
+        const pkg = JSON.parse(read(dataStart + Number(member.offset), member.size));
+        if (pkg.name !== 'maestro' || pkg.version !== '1.0.4') throw Error('Expected Maestro 1.0.4.');
+    } finally { fs.closeSync(fd); }
+}
 
 function sha(file) {
     const fd = fs.openSync(file, 'r'), block = Buffer.alloc(4 * 1024 * 1024), digest = crypto.createHash('sha256');
@@ -73,6 +98,7 @@ function preparePolicy(candidate, dataDir, requestedDirs) {
 
 function install({candidate, resources, dataDir, workDirs = [], backupParent}) {
     if (!fs.existsSync(path.join(resources,'app.asar'))) throw Error('Maestro app.asar not found.');
+    verifyInstalledVersion(contained(resources, 'app.asar'));
     const checks = new Map();
     for (const line of fs.readFileSync(path.join(candidate,'SHA256SUMS.txt'),'utf8').trimEnd().split(/\r?\n/)) {
         const m = /^([a-f0-9]{64})  (.+)$/.exec(line);
@@ -80,7 +106,8 @@ function install({candidate, resources, dataDir, workDirs = [], backupParent}) {
         checks.set(m[2],m[1]);
     }
     const manifest = JSON.parse(fs.readFileSync(path.join(candidate,'BUILD_MANIFEST.json'),'utf8'));
-    if (!checks.has('BUILD_MANIFEST.json') || !checks.has('app.asar') || manifest.output.sha256 !== checks.get('app.asar')) throw Error('Candidate manifest mismatch.');
+    if (!checks.has('BUILD_MANIFEST.json') || checks.get('app.asar') !== releaseSha256 ||
+        manifest.output.sha256 !== releaseSha256) throw Error('Candidate manifest mismatch.');
     if (!Array.isArray(manifest.files) || manifest.files.length !== checks.size - 1 ||
         new Set(manifest.files.map(item => item.path)).size !== manifest.files.length ||
         manifest.files.some(item => item.path === 'BUILD_MANIFEST.json' || checks.get(item.path) !== item.sha256 ||
@@ -96,9 +123,12 @@ function install({candidate, resources, dataDir, workDirs = [], backupParent}) {
         if (target) mapping.push({source:contained(candidate,rel),target:contained(resources,target),sha256});
     }
     const policy = workDirs.length ? preparePolicy(candidate, dataDir, workDirs) : null;
+    const changes = mapping.filter(item=>!fs.existsSync(item.target)||sha(item.target)!==item.sha256);
+    if (!changes.length && !policy) {
+        return {alreadyInstalled:true, backup:null, filesVerified:mapping.length, policyUpdated:false};
+    }
     fs.mkdirSync(backupParent,{recursive:true});
     const backup = fs.mkdtempSync(path.join(backupParent,'maestro-1.0.4-'));
-    const changes = mapping.filter(item=>!fs.existsSync(item.target)||sha(item.target)!==item.sha256);
     const targets = policy ? [...changes, policy] : changes;
     const records = targets.map((item,i)=>{
         if (!fs.existsSync(item.target)) return {target:item.target};
@@ -139,15 +169,18 @@ function main(argv) {
         return;
     }
     const ps = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-    const check = "if(Get-Process -Name Maestro -ErrorAction SilentlyContinue){throw 'Close Maestro first.'}";
+    const installDir = path.join(process.env.ProgramFiles, 'Maestro 1.0.4');
+    const check = "foreach($p in @(Get-Process -Name Maestro -ErrorAction SilentlyContinue)){if(!$p.Path -or $p.Path -eq $env:MAESTRO_TARGET_EXE){throw 'Close the target Maestro first.'}}";
     const command = options.addDesktop ? "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " + check +
         "; [Environment]::GetFolderPath('DesktopDirectory')" : check;
-    const desktop = execFileSync(ps, ['-NoProfile','-NonInteractive','-Command',command], {encoding:'utf8',windowsHide:true}).trim();
+    const desktop = execFileSync(ps, ['-NoProfile','-NonInteractive','-Command',command], {
+        encoding:'utf8', windowsHide:true, env:{...process.env, MAESTRO_TARGET_EXE:path.join(installDir,'Maestro.exe')}
+    }).trim();
     if (options.addDesktop) {
         if (!desktop) throw Error('Windows desktop directory not available.');
         options.workDirs.push(desktop);
     }
-    const result = install({candidate:__dirname, resources:path.join(process.env.ProgramFiles,'Maestro 1.0.4/resources'),
+    const result = install({candidate:__dirname, resources:path.join(installDir,'resources'),
         dataDir:options.workDirs.length ? path.join(process.env.APPDATA,'Maestro') : undefined,
         workDirs:options.workDirs, backupParent:path.join(process.env.LOCALAPPDATA,'MaestroCandidateBackups')});
     console.log(JSON.stringify(result,null,2));

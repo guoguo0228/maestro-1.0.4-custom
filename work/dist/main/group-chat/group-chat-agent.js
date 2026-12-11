@@ -174,7 +174,7 @@ async function sendToParticipant(groupChatId, participantName, message, processM
         throw new Error(`No active session for participant '${participantName}'`);
     }
     // Log the message as coming from the moderator to this participant
-    await (0, group_chat_log_1.appendToLog)(chat.logPath, `moderator->${participantName}`, message);
+    await (0, group_chat_log_1.appendToLog)(chat.logPath, `moderator->${participantName}`, message, undefined, undefined, undefined, groupChatId);
     // Send to the participant's session if process manager is provided
     if (processManager && sessionId) {
         processManager.write(sessionId, message + '\n');

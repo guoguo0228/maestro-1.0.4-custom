@@ -52,6 +52,9 @@ exports.unescapeContent = unescapeContent;
 exports.formatLogLine = formatLogLine;
 exports.appendToLog = appendToLog;
 exports.readLog = readLog;
+exports.readLastMessageTimestamp = readLastMessageTimestamp;
+let onMessageAppended;
+exports.onMessageAppended = listener => { onMessageAppended = listener; };
 exports.saveImage = saveImage;
 const fs = __importStar(require("fs/promises"));
 const path = __importStar(require("path"));
@@ -154,7 +157,7 @@ function enqueueAppend(logPath, task) {
  * @param readOnly - Optional flag indicating read-only mode
  * @param imageFilenames - Optional array of saved image filenames (not data URLs)
  */
-async function appendToLog(logPath, from, content, readOnly, imageFilenames, turn = {}) {
+async function appendToLog(logPath, from, content, readOnly, imageFilenames, turn = {}, groupChatId) {
     const timestamp = new Date().toISOString();
     const line = formatLogLine(timestamp, from, content, readOnly, imageFilenames, turn);
     return enqueueAppend(logPath, async () => {
@@ -162,6 +165,8 @@ async function appendToLog(logPath, from, content, readOnly, imageFilenames, tur
         await fs.mkdir(path.dirname(logPath), { recursive: true });
         // Append to file
         await fs.appendFile(logPath, line, 'utf-8');
+        // Notify after persistence even when the caller has no transcript broadcast.
+        if (groupChatId) onMessageAppended?.(groupChatId, Date.parse(timestamp));
         return timestamp;
     });
 }
@@ -246,6 +251,42 @@ async function readLog(logPath) {
             return [];
         }
         throw error;
+    }
+}
+// Read only the tail in the common case. Skip incomplete leading lines and corrupt trailing lines.
+function lastTimestampIn(text, start) {
+    if (start === -1) return null;
+    let end = text.length;
+    while (end > start) {
+        const lineStart = text.lastIndexOf('\n', end - 1) + 1;
+        const match = /^(\d{4}-\d{2}-\d{2}T[^|\r\n]+)\|(?:\\.|[^|\\\r\n])+\|/.exec(text.slice(lineStart, end));
+        const timestamp = match ? Date.parse(match[1]) : NaN;
+        if (Number.isFinite(timestamp)) return timestamp;
+        end = lineStart - 1;
+    }
+    return null;
+}
+async function readLastMessageTimestamp(logPath) {
+    let file;
+    try {
+        file = await fs.open(logPath, 'r');
+        const { size } = await file.stat();
+        if (!size) return null;
+        const start = Math.max(0, size - 64 * 1024);
+        const buffer = Buffer.alloc(size - start);
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
+        const tail = buffer.toString('utf8', 0, bytesRead);
+        const firstBreak = start ? tail.indexOf('\n') : -1;
+        const timestamp = lastTimestampIn(tail, start && firstBreak < 0 ? -1 : firstBreak + 1);
+        if (timestamp !== null || start === 0) return timestamp;
+        // An oversized message or a corrupt tail can put the last valid line outside the block.
+        return lastTimestampIn(await file.readFile('utf8'), 0);
+    }
+    catch {
+        return null;
+    }
+    finally {
+        await file?.close();
     }
 }
 /** Allowed image file extensions */

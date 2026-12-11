@@ -1,5 +1,7 @@
 # Maestro 1.0.4 定制版发布包部署指南
 
+当前 Windows ZIP 使用 `Install-Candidate.cjs`。本页下方保留早期 PowerShell 部署流程；custom.7 的下载、安装与回滚步骤见仓库首页。[当前版本说明](../README.md)
+
 本发布目录（`release\`）包含面向 **Maestro 1.0.4（Windows）** 的定制归档与随包 SolidWorks MCP 运行时，支持在本机升级，也可整目录复制到**其他已安装 Maestro 1.0.4 的 Windows 电脑**上离线部署。
 
 ## 1. 发布包内容

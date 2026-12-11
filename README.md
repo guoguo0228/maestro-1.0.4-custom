@@ -1,33 +1,32 @@
-# Maestro 1.0.4 定制版（Windows · v1.0.4-custom.6）
+# Maestro 1.0.4 定制版（Windows · v1.0.4-custom.7）
 
 > **衍生声明与开源协议**：本项目基于上游 **[RunMaestro/Maestro](https://github.com/RunMaestro/Maestro)** 官方 **`v1.0.4`**（作者：Pedram Amini，提交 `508ef120`）修改定制而来，定制修改者为 **Liyuan**（`2026-11-28`）。本项目整体继续遵循并继承上游的 **GNU Affero General Public License v3.0（`AGPL-3.0`）** 开源协议，完整协议文本见根目录 [LICENSE](LICENSE)。
 
-## 安装 v1.0.4-custom.6（Windows）
+## 安装 v1.0.4-custom.7（Windows x64）
 
-本版用于已有的 Maestro 1.0.4 Windows 桌面安装。完整 ZIP 包含桌面 ASAR、外置 CLI 运行文件、3 份提示词及 Node.js 安装助手。[正式发布页](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.6) · [下载 ZIP](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.6/maestro-1.0.4-custom.6-win-package.zip)
+适用于已有的 Maestro 1.0.4 Windows x64 安装。发布包从官方原版和上一公开版 `v1.0.4-custom.6` 均可直接升级。安装助手校验目标归档内的应用名与版本，以及候选 ASAR 的完整 SHA-256。已安装内部测试版本的用户也可使用此包。[发布页](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/tag/v1.0.4-custom.7) · [下载 Windows ZIP](https://github.com/guoguo0228/maestro-1.0.4-custom/releases/download/v1.0.4-custom.7/maestro-1.0.4-custom.7-win-package.zip)
 
-| 实物 | 字节数 | SHA-256 |
+| 文件 | 字节数 | SHA-256 |
 |---|---:|---|
-| `maestro-1.0.4-custom.6-win-package.zip` | 132,390,834 | `dee4c4c4830d65a1273b0d63c9deb3f4394e586518387abfeba72486410c2a20` |
-| ZIP 内的 `app.asar` | 519,902,832 | `5943816a899752c012c01d5754101458a4bd402f1645d31a5affb2785a7774a9` |
-| ZIP 内的 `maestro-cli.js` | 5,469,165 | `3f1d065e5f90da541c7f087f88d49e081dcfe97b883e03f6d4a259794597aa65` |
+| `maestro-1.0.4-custom.7-win-package.zip` | 132,401,220 | `fab4f4e460191c401db62a3536577a5b702dfafeca905a406400cc5b4ed08469` |
+| ZIP 内的 `app.asar` | 519,927,612 | `4b034a61bec89112ed694ee03421b84f6c2c2b4249fa813ff4ce7a7849aabbfb` |
 
-下载后用 `Get-FileHash -Algorithm SHA256 .\maestro-1.0.4-custom.6-win-package.zip` 核对摘要，完整解压。退出 Maestro（包括后台进程），在解压目录以同一 Windows 用户的管理员 PowerShell 执行以下命令。需要可用的 Node.js，发布验证使用 Node.js 26。
+下载 ZIP 和同名的 `.sha256` 文件，用 `Get-FileHash -Algorithm SHA256` 核对 ZIP，完整解压到短路径。保存工作并完全退出目标 Maestro，在解压目录用同一 Windows 用户的管理员 PowerShell 执行以下命令。需要 Node.js。
 
-```powershell
+~~~powershell
 node .\Install-Candidate.cjs
-```
+~~~
 
-默认只安装程序资源并回读校验，保留现有安全策略。目标是 `%ProgramFiles%\Maestro 1.0.4\resources`。如需加入自动审核目录，可在执行安装助手时显式指定。目录必须已经存在，`--add-work-dir` 可重复使用，`--add-desktop` 读取 Windows 实际桌面位置。
+助手默认更新 `%ProgramFiles%\Maestro 1.0.4\resources`，逐一回读程序文件。首次有变更时，原文件备份在 `%LOCALAPPDATA%\MaestroCandidateBackups\maestro-1.0.4-*`。重复安装会验证现有文件。手动恢复时，先退出 Maestro，再依 `backup.json` 中的 `saved`、`target` 和 SHA-256 还原。缺少 `saved` 的条目表示该文件是此次安装新增的。
 
-```powershell
-node .\Install-Candidate.cjs --help
-node .\Install-Candidate.cjs --add-work-dir (Resolve-Path '..\MyProject').Path --add-desktop
-```
+默认保留安全策略。需要显式添加工作目录或桌面时，可执行 `node .\Install-Candidate.cjs --help`。首次使用 SolidWorks MCP 且缺少配套资源时，按目录结构复制本标签的 124 个配套文件。[SolidWorks 配套资源](release/resources/solidworks-mcp)
 
-如需授权整块非系统盘的可用目录，可传入该盘的根路径。助手沿用 Maestro 的路径校验，保留原有工作目录和 DSH 放宽选项。备份位于 `%LOCALAPPDATA%\MaestroCandidateBackups\maestro-1.0.4-*`。安装失败时助手自动按相反顺序回滚。成功后如需手动恢复，先退出 Maestro，再按对应 `backup.json` 的 `saved`、`target` 和 SHA-256 恢复已备份文件。没有 `saved` 的条目表示该目标在安装前不存在。
+## custom.7 的变更
 
-ZIP 是程序资源更新包。首次使用 SolidWorks MCP 且原安装缺少配套资源时，将本标签 `release/resources/solidworks-mcp/` 的 124 个文件按相同目录结构复制到 Maestro 的 `resources/solidworks-mcp/`。本标签对 SolidWorks 说明文档和来源清单做了路径脱敏，仓库内的配套摘要已更新。ZIP 内构建清单的 SolidWorks 摘要记录原验收快照。已有配套资源可继续使用。[SolidWorks 随包文件](release/resources/solidworks-mcp)
+- 群聊侧栏按实际消息活动排序。主持人或成员开始工作时会及时刷新顺序；空闲群的顺序由最近消息决定。导航、筛选和归档视图使用一致的排序规则。
+- 长单聊和长群聊使用虚拟视口渲染。切换时清除上一会话的可见内容，向上阅读历史及回到底部时保持滚动位置。
+- 长回复的标题、加粗、链接、行内代码、围栏代码块及表格直接呈现完整 Markdown。标题与表格间原先约 260 px 的空白在合成样例中降为 8.9–10.1 px，搜索和全文选取时也保留格式。
+- 301×10 纯文本表格保留全部 3,010 个单元格。安静主机的三轮配对中，单聊冷切换中位数从 310.8 降至 287.7 ms，暖切换从 231.9 降至 214.5 ms。部分长文小表冷切换增加约 28–64 ms，首次冷滚动曾出现 37.3–37.5 ms 帧间隔。[验证摘要](release/validation-custom.7.md)
 
 ## custom.6 的变更
 
@@ -64,23 +63,16 @@ ZIP 是程序资源更新包。首次使用 SolidWorks MCP 且原安装缺少配
 - 恢复自定义存储位置下的既有会话与工作目录，修复窄窗口输入工具栏重叠。保留汉化、SolidWorks MCP、Keil、DeepSeek Harness，以及本地 DeepSeek 主持人 `--patch moderator`。
 - 已验收运行时共 8 套 511 项，506 通过、0 失败、5 项真实厂商 CLI 测试跳过。公开版另外运行了脚本与测试夹具回归，并在模拟 Windows 安装目录验证默认安装、显式目录、存储红线和失败回滚。
 
-## 从公开基线重建与校验
+## 从上一公开版本重建
 
-本项目从上游 Maestro `v1.0.4` 派生。custom.2 至 custom.6 验收时读取的前序定制基线 SHA-256 为 `b914d228e93bbc7cb445034079fafd54ba7c0bebb636bfb847e92bab1aa0d1cd`。公开的 custom.1 附件整体摘要不同，其 `node_modules` 目录元数据与 347,092,543 字节保留区已核实一致，保留区 SHA-256 为 `d1778013f1e0cb9dfedadf85bfa5a17d8aeda91c261edb4416fd664bd00ecdce`。构建器从基线保留这部分数据，归档内的 `dist/` 和 `package.json` 则由本标签的 `work/` 生成。
+在本标签的仓库根目录运行，需要 Node.js 与 Python 3.11 或以上版本。打包脚本校验上一公开 ZIP 的完整摘要，用本标签的 `work/dist` 重建 ASAR，并写出 ZIP、同名校验文件、`BUILD_MANIFEST.json` 与 `SHA256SUMS.txt`。`--out` 指向尚未存在的目录。
 
-在本标签的仓库根目录运行。先下载旧版公开 ASAR 并校验其完整 SHA-256，再进行构建。`@electron/asar` 是离线回读校验用的开发依赖。
+~~~powershell
+gh release download v1.0.4-custom.6 -R guoguo0228/maestro-1.0.4-custom -p maestro-1.0.4-custom.6-win-package.zip
+python -B .\scripts\package_transcript_release.py --previous-zip .\maestro-1.0.4-custom.6-win-package.zip --out .\release-build
+~~~
 
-```powershell
-gh release download v1.0.4-custom.1 -R guoguo0228/maestro-1.0.4-custom --pattern app.asar --output .\custom.1-baseline.asar
-node .\scripts\build_release_asar.js --source .\custom.1-baseline.asar --expected-source-prefix 8e871dd76d019ea72396544626e2e2186655de48382b32999645f30c4009cf13 --work .\work --output .\release-build\app.asar
-npm install --no-save --package-lock=false @electron/asar@4.3.4
-node .\scripts\verify_release_asar.js --target .\release-build\app.asar --baseline .\custom.1-baseline.asar --work .\work --allow-dist-changes
-node .\scripts\stage-external-cli.js --source .\work --out .\release-build\external-cli
-node .\scripts\preflight-external-cli.js --source .\work --resources .\release-build\external-cli\resources
-Get-FileHash -Algorithm SHA256 .\release-build\app.asar
-```
-
-三份外置提示词位于 `work/prompts/core/`。Git 标签中的助手位于 `release/Install-Candidate.cjs`，正式 ZIP 已将它与提示词、外置 CLI 和本版校验清单放在所需位置。`release/manifest.json` 及旧 PowerShell 安装脚本属于前序发布流程。[上版说明](https://github.com/guoguo0228/maestro-1.0.4-custom/tree/v1.0.4-custom.2)
+仅需重建 ASAR 时，先从上一公开 ZIP 解出 `app.asar`，再执行 `python -B .\scripts\apply_transcript_update.py --baseline .\custom6\app.asar --output .\custom7\app.asar`。补丁清单记录全部 15 个变更成员的前、后哈希。排序、虚拟视口、富文本及安装回归的运行方式见验证摘要。[补丁清单](release/transcript-update.json) · [验证摘要](release/validation-custom.7.md)
 
 ## custom.1 开始提供的基础功能：相对原版 Maestro `v1.0.4` 的新增与增强功能
 

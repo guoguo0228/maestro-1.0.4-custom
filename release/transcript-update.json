@@ -1,0 +1,70 @@
+{
+  "sourceTag": "v1.0.4-custom.6",
+  "sourceSha256": "5943816a899752c012c01d5754101458a4bd402f1645d31a5affb2785a7774a9",
+  "sourceBytes": 519902832,
+  "targetTag": "v1.0.4-custom.7",
+  "targetBytes": 519927612,
+  "targetSha256": "4b034a61bec89112ed694ee03421b84f6c2c2b4249fa813ff4ce7a7849aabbfb",
+  "members": {
+    "dist/main/group-chat/group-chat-agent.js": {
+      "before": "01e9c6b3fd7b3932dd173ac330a984e528b151018fdbb4c490166df165b1fd89",
+      "after": "93cbc96a5b41c6a0e23e12f31ae214dc99103786015ec2467703909e2a33152f"
+    },
+    "dist/main/group-chat/group-chat-log.js": {
+      "before": "be5827d043cdb236b4c6117b344614a6e904471d40afe71774d87e78b6fcf8ee",
+      "after": "5ed0f145a05fbad484bbd835371ece33ef0c25554da48473acd2229e457f9c15"
+    },
+    "dist/main/group-chat/group-chat-moderator.js": {
+      "before": "70988f4c778c63922764933316d1ac890646a561bc086ad64fefe35e3e2f463a",
+      "after": "53586ba173b6a6872d49daa728835939013149459db0514b9f7ade90d3a052d3"
+    },
+    "dist/main/group-chat/group-chat-notices.js": {
+      "before": "e74c06c5b7906653806047c9c78e6458f75bfaaaf1128baca2d683fe5741c7db",
+      "after": "0020d36dd7a23aabcfc9c37ebe954b86d8744c2fa31434462d8a626840ec160f"
+    },
+    "dist/main/group-chat/group-chat-router.js": {
+      "before": "4d0e538730972903da5e8a415e201f0ffd776b2a8c2b6bb0bc47d03997729255",
+      "after": "902ac4c3f2906cce55e1fed232df716013ebb73642b32ded581d7cb418e96812"
+    },
+    "dist/main/group-chat/group-chat-storage.js": {
+      "before": "f6d3c7d5ffc81c71859bf24a6d61830aeb9a212909d7833381be8ea5cfb3258b",
+      "after": "570ffd8f67f1147328fe41fb65739a87d650cd8f9c83e3fb54839de4ba7db215"
+    },
+    "dist/main/ipc/handlers/groupChat.js": {
+      "before": "1736f862c651da1deeab4349a0f53477fedc450a1b325fe8536c8ca67dfd78eb",
+      "after": "11a74c5b52dca3a33161e758d85281df31d9c9d02be237e75eb0f0da42385bbb"
+    },
+    "dist/main/preload/groupChat.js": {
+      "before": "43355f4c9223189a022e7995aa3ea3a2ee2d06c274089cc7b6e37c1459c91ff0",
+      "after": "dcc888bad9c9c8084dcc7bdf16d05975d885943761b47751c58b2dbf70af6be1"
+    },
+    "dist/main/preload.js": {
+      "before": "e9111dcb7f0e638a225885d546aeb489a82a9debb12d0ac7008f64d196810b6e",
+      "after": "015e492c7b6359d36b0598f81fb3d3cebc6cb852c41845c00e36e099fd784b69"
+    },
+    "dist/renderer/assets/Markdown-BmlIHX3x.js": {
+      "before": "191dfae9f14ef0cc2bc3f8e26a22cb739bc6473b14ab79a8b923c418fcbed587",
+      "after": "881d97ce837ed1439a162c51d2ca3c250a65ca21e5c06512c5e6be752a3df8c6"
+    },
+    "dist/renderer/assets/Modal-MwE3lmzN.js": {
+      "before": "d1b7e33d8933bf475719746b0fcaf4a733691a5af4249bb05a04b8d3f8c96e25",
+      "after": "bb30712eacbcbe3bda7c2677b16c8cd0167acee73438a328010401753848d52c"
+    },
+    "dist/renderer/assets/compact-chat-table.mjs": {
+      "before": null,
+      "after": "bd3e6798c872a44be01af7d071ecec6a1019d620009e8258617acfcd3d148097"
+    },
+    "dist/renderer/assets/index-Bvvul4zH.js": {
+      "before": "a1bd6cca7dac425e54cf5069646f2db259979cdbcfbe070ad4675c27297ce25e",
+      "after": "a0eec8c828092e7177f5a01768b61fba0ad8dc2ac78f782e0af634c98ca22a5e"
+    },
+    "dist/renderer/assets/index-DCrT44Za.css": {
+      "before": "eff7a1ea30e659e012082d340aea5bd8f7a68858a2a90a1067ffa23943a89dc0",
+      "after": "8394a0a37ae113c9de910736586b7a85c932d6ad917e8a83d337b9673f64bd1b"
+    },
+    "dist/renderer/assets/long-chat-viewport.mjs": {
+      "before": null,
+      "after": "a3b4fe70f6083fb2e93c1a26ade71d71372ce23266153a1a79dc9cef07091b80"
+    }
+  }
+}

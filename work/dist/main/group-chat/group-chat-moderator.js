@@ -190,7 +190,7 @@ async function sendToModerator(groupChatId, message, processManager) {
         throw new Error(`Group chat not found: ${groupChatId}`);
     }
     // Log the message
-    await (0, group_chat_log_1.appendToLog)(chat.logPath, 'user', message);
+    await (0, group_chat_log_1.appendToLog)(chat.logPath, 'user', message, undefined, undefined, undefined, groupChatId);
     // Update session activity
     touchSession(groupChatId);
     // If process manager is provided, also send to the moderator session

@@ -689,7 +689,7 @@ function setParticipantResponseTimeout(groupChatId, participantName, processMana
             const { appendToLog } = await Promise.resolve().then(() => __importStar(require('./group-chat-log')));
             const chat = await loadGroupChat(groupChatId);
             if (chat) {
-                await appendToLog(chat.logPath, participantName, `[Stopped - ${reason} after ${budgetMs / 60000} minutes]`);
+                await appendToLog(chat.logPath, participantName, `[Stopped - ${reason} after ${budgetMs / 60000} minutes]`, undefined, undefined, undefined, groupChatId);
             }
         }
         catch (err) {
@@ -1182,10 +1182,10 @@ async function routeUserMessage(groupChatId, message, processManager, agentDetec
     groupChatTurnModes.set(groupChatId, requestedMode);
     if (!routingRetry && !priorMessage) {
         // Log the message as coming from user (with image filenames if any)
-        await (0, group_chat_log_1.appendToLog)(chat.logPath, 'user', message, readOnly, savedImageFilenames, { messageId, permissionMode: requestedMode });
+        const timestamp = await (0, group_chat_log_1.appendToLog)(chat.logPath, 'user', message, readOnly, savedImageFilenames, { messageId, permissionMode: requestedMode }, groupChatId);
         // Emit message event to renderer so it shows immediately (with original data URLs for display)
         const userMessage = {
-            timestamp: new Date().toISOString(),
+            timestamp,
             from: 'user',
             content: message,
             messageId, permissionMode: requestedMode, readOnly,
@@ -1582,9 +1582,9 @@ async function announceToChat(groupChatId, logPath, content) {
     // Neutralize routing sigils and strip control/credential noise: a system
     // line is context, never a command.
     const safeContent = sanitizeNoticeContent(content);
-    await (0, group_chat_log_1.appendToLog)(logPath, 'system', safeContent);
+    const timestamp = await (0, group_chat_log_1.appendToLog)(logPath, 'system', safeContent, undefined, undefined, undefined, groupChatId);
     groupChat_1.groupChatEmitters.emitMessage?.(groupChatId, {
-        timestamp: new Date().toISOString(),
+        timestamp,
         from: 'system',
         content: safeContent,
     });
@@ -2092,7 +2092,7 @@ async function routeModeratorResponse(groupChatId, message, processManager, agen
         // Persist only after validating an explicitly requested handoff. A prose-only
         // acknowledgement is retried or rejected instead of appearing as a final answer.
         const badgeMessageId = require('node:crypto').randomUUID();
-        const savedAt = await (0, group_chat_log_1.appendToLog)(chat.logPath, 'moderator', displayMessage, false, undefined, {messageId:badgeMessageId});
+        const savedAt = await (0, group_chat_log_1.appendToLog)(chat.logPath, 'moderator', displayMessage, false, undefined, {messageId:badgeMessageId}, groupChatId);
         if (signal?.aborted)
             return;
         logger_1.logger.debug(`[GroupChat:Debug] Message appended to log`);
@@ -2310,7 +2310,7 @@ async function routeAgentResponse(groupChatId, participantName, message, _proces
     logger_1.logger.debug(`[GroupChat:Debug] Participant verified: ${participantName} (agent: ${participant.agentId})`);
     // Log the message as coming from the participant
     const invitation = makeDirectInvitation(chat, participant, message);
-    const timestamp = await (0, group_chat_log_1.appendToLog)(chat.logPath, participantName, message, false, undefined, invitation);
+    const timestamp = await (0, group_chat_log_1.appendToLog)(chat.logPath, participantName, message, false, undefined, invitation, groupChatId);
     logger_1.logger.debug(`[GroupChat:Debug] Message appended to log`);
     // Emit message event to renderer so it shows immediately
     const agentMessage = {

@@ -70,6 +70,11 @@ function createGroupChatApi() {
             electron_1.ipcRenderer.on('groupChat:message', handler);
             return () => electron_1.ipcRenderer.removeListener('groupChat:message', handler);
         },
+        onMessageTime: (callback) => {
+          const handler = (_, groupChatId, timestamp) => callback(groupChatId, timestamp);
+          electron_1.ipcRenderer.on('groupChat:messageTime', handler);
+          return () => electron_1.ipcRenderer.removeListener('groupChat:messageTime', handler);
+        },
         onStateChange: (callback) => {
             const handler = (_, groupChatId, state) => callback(groupChatId, state);
             electron_1.ipcRenderer.on('groupChat:stateChange', handler);
